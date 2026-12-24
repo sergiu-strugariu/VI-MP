@@ -71,3 +71,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'snow_shader_test does not build' }
           ./snow_shader_test.exe
           if ($LASTEXITCODE) { throw 'snow_shader_test failed' }
+          cl /nologo /std:c++17 /O2 /W4 /EHsc /utf-8 /Fe:snow_tracks_test.exe client/snow_tracks_test.cpp
+          if ($LASTEXITCODE) { throw 'snow_tracks_test does not build' }
+          ./snow_tracks_test.exe
+          if ($LASTEXITCODE) { throw 'snow_tracks_test failed' }

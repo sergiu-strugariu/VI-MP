@@ -22,10 +22,10 @@ program; any other is left alone.
 
 | RVA | Use and check | Status |
 | --- | --- | --- |
-| 0x092E32C8 | Pointer to the snow renderer: mode +0x220 (2: on), +0x810 (1), cover built +0x218, look buffer +0x2B0, last spot +0x3F0 | source |
+| 0x092E32C8 | Pointer to the snow renderer: mode +0x220 (2: on), +0x810 (1), cover built +0x218, look buffer +0x2B0, last spot +0x3F0, camera +0x2E0 | source |
 | 0x09165038, 0x09F361D0 | The ground snow's texture and the game's white one | source |
 | 0x091650B0 | The game's own look: 26 floats, all finite. The buffer is written only when it holds these or ours | source |
-| 0x06176240 | Two floats, read-only: where the city's cover tiles begin, (-3584, -4096). Checked at start | source |
+| 0x06176240 | Four floats, read-only: the corners of the city and of the ground texture, (-3584, -4096, 4608, 4096). Checked at start | source |
 | 0x068BA328 | Two floats: from where the ground is lit as grass | source |
 | 0x09E6FFD8 | Float: how much of the rain falls as snow | source |
 | 0x09E6FEC1 | Byte: the lit pass for what falls | source |
@@ -33,6 +33,9 @@ program; any other is left alone.
 | 0x09E6FC60, 0x09E6FC5C | The table of the kinds and its count (26). Kind 4 is named 0x62F8544C, `hail_drop` | source |
 | 0x08617FD0 | Three floats: the way to the sun. Used only when its length is 1 | source |
 | 0x075DF048, 0x06793C18 | The ID3D12Device the game keeps, and its import of D3D12XboxCreateDevice. Slots 10 and 86 of the device's table (CreateGraphicsPipelineState, CreatePipelineState) are ours while the client is loaded | source |
+| 0x0501F4A0, 0x05204E60, 0x04FB0380 | Describe, make and free a texture: the tracks' picture, 2048 x 2048 in BC1 | source |
+| 0x071C2808 | The memory for textures: all +0x30, given out +0x58. No picture is made with less than 96 MB left | source |
+| 0x0ABBDFE0, 0x0ABBDFE4, 0x0ABBDFF0, 0x0ABBE000 | How many vehicles the slots are for, slots of one, their table (uint16, slot 0x32), and the wheel sets' pool (first +0x320, size +0x328). A set: count +0x94 (1 to 16), wheels +0x98; a wheel: touches the ground +0xA0, where +0xB0. Read only | source |
 | 0x05121690, 0x04E8ABE0 | Lock and unlock a buffer for writing (a 64-byte lock: buffer at +0x30, 3 at +0x3C) | source |
 
 ## Vehicle tuning

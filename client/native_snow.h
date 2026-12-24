@@ -18,6 +18,12 @@ const char* init(uintptr_t image, uint32_t build, void (*log)(const char*));
 bool set(bool ground, float falling);
 // Game script thread, every frame: works twice a second.
 void step(uint64_t now);
+// Game script thread, every frame after step: where wheels roll the snow is pressed down, and with time it fills up.
+void tracks(uint64_t now);
+// Whether there are tracks to leave now, and around which place.
+bool tracksOn(float (&camera)[3]);
+// A foot came down between these places.
+void print(float ax, float ay, float bx, float by, float half);
 // Everything as the game had it, at once (a resource stopped, the client is unloaded).
 void off();
 // Whether the game has built the ground's cover (some seconds after it was asked for).

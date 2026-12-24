@@ -7,6 +7,7 @@
 // prints, the same snow on all vehicles, and one box of flakes that fits the game's own list of particles.
 #include "native_snow.h"
 #include "snow_shader.h"
+#include "snow_tracks.h"
 
 #include <windows.h>
 #include <atomic>
@@ -16,6 +17,8 @@
 #include <cstring>
 #include <initializer_list>
 #include <mutex>
+#include <unordered_map>
+#include <vector>
 
 namespace native_snow {
 namespace {
@@ -31,10 +34,18 @@ constexpr uintptr_t kDrops      = 0x09E6F0E8;  // pointer: the shaders' copy of 
 constexpr uintptr_t kKinds      = 0x09E6FC60;  // pointer: the table of the kinds that fall
 constexpr uintptr_t kKindCount  = 0x09E6FC5C;  // uint32: how many
 constexpr uintptr_t kLook       = 0x091650B0;  // 26 floats: the game's own look of the ground's snow
-constexpr uintptr_t kCityArea   = 0x06176240;  // 2 floats, read-only: where the city's cover tiles begin
+constexpr uintptr_t kCityArea   = 0x06176240;  // 4 floats, read-only: the corners of the city, and of the ground texture
 constexpr uintptr_t kFarGrass   = 0x068BA328;  // 2 floats: from where the ground is lit as grass
 constexpr uintptr_t kBufLock    = 0x05121690;  // bool (lock*): the game's lock for writing a buffer
 constexpr uintptr_t kBufUnlock  = 0x04E8ABE0;  // void (lock*)
+constexpr uintptr_t kTexDescribe = 0x0501F4A0;  // fills a texture's description
+constexpr uintptr_t kTexMake    = 0x05204E60;  // a texture from a picture in memory
+constexpr uintptr_t kTexFree    = 0x04FB0380;  // lets go of a texture
+constexpr uintptr_t kTexMemory  = 0x071C2808;  // the memory for them: all at +0x30, given out +0x58
+constexpr uintptr_t kVehicles   = 0x0ABBDFE0;  // uint32: how many vehicles the slots are for
+constexpr uintptr_t kSlotsPer   = 0x0ABBDFE4;  // uint32: component slots of one
+constexpr uintptr_t kSlots      = 0x0ABBDFF0;  // pointer: their table (uint16)
+constexpr uintptr_t kWheelSets  = 0x0ABBE000;  // pointer: the wheel sets' pool, the first at +0x320, their size +0x328
 constexpr uintptr_t kSun        = 0x08617FD0;  // 3 floats: the way to the sun, the third is up
 constexpr uintptr_t kDevice     = 0x075DF048;  // pointer: the ID3D12Device the game keeps
 constexpr uintptr_t kMakeDevice = 0x06793C18;  // import: D3D12XboxCreateDevice
@@ -48,7 +59,8 @@ constexpr uint32_t kSnowName = 0x62F8544C;
 constexpr size_t kKindSize = 0x240, kRecord = 0x110;
 constexpr size_t kComes = 0x00, kDoes = 0xE4, kLeaves = 0xFC;  // in the shaders' copy: what comes of it where it lands
 constexpr size_t kCopyDepth = 0x40, kCopyColour = 0x98, kDepth = 0x128, kRates = 0x98, kSpeeds = 0x60, kKeySize = 0x20, kKeyValue = 0x10;
-constexpr float kNowhere[2] = {1.0e9f, 1.0e9f}, kCity[2] = {-3584.f, -4096.f}, kNoGrass[2] = {1.0e6f, 1.0e6f + 1.0e6f / 104.5f};
+constexpr uintptr_t kCamera = 0x2E0;  // 3 floats, in the renderer
+constexpr float kNowhere[4] = {1.0e9f, 1.0e9f, 4608.f, 4096.f}, kCity[4] = {-3584.f, -4096.f, 4608.f, 4096.f}, kNoGrass[2] = {1.0e6f, 1.0e6f + 1.0e6f / 104.5f};
 // kNoGrass also tells the far fields' shader that snow lies, and that plants up to 4.5 m are white (100 + 4.5).
 constexpr float kOwnDepth = 27.f, kDeeper = 42.86f;  // m: the box the flakes fall in, four times as large
 constexpr float kMostTimes = 4.6f;  // as many flakes as the game's list of 16384 has room for, each there for 2 s
@@ -116,7 +128,7 @@ template <class T> bool put(uintptr_t at, const T& v) {
     if (!rd(at, is)) return false;
     return !std::memcmp(&is, &v, sizeof v) || writeRaw(at, &v, sizeof v);
 }
-bool writeConst(uintptr_t at, const float (&v)[2]) {
+bool writeConst(uintptr_t at, const float (&v)[4]) {
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(at), sizeof v, PAGE_READWRITE, &old)) return false;
     const bool ok = writeRaw(at, v, sizeof v);
@@ -142,6 +154,9 @@ void unlockBuffer(BufferLock& lock) {
 }
 
 // ---- on the ground
+
+bool tracksLie();
+void tracksOff();
 
 // The game's look leaves everything bare that is not almost level: 13 numbers for the terrain, then 13 for the rest.
 void fuller(const float (&own)[kLookCount], float (&to)[kLookCount]) {
@@ -201,6 +216,7 @@ void groundOff() {
         look(false);
         recheck();
     }
+    tracksOff();
     put(g_base + kGroundTex, g_ground.texture);
     if (g_ground.city) writeConst(g_base + kCityArea, kCity);
     if (g_ground.grass) writeRaw(g_base + kFarGrass, g_ground.ownGrass, sizeof kNoGrass);
@@ -226,9 +242,9 @@ void groundOn(uint64_t now, uintptr_t renderer, uint64_t white) {
     }
     put(renderer + kMode, uint32_t{2});
     put(renderer + kEnabled, uint8_t{1});
-    put(g_base + kGroundTex, white);
-    float is[2];
-    if (!g_ground.city && rd(g_base + kCityArea, is) && !std::memcmp(is, kCity, sizeof is)) g_ground.city = writeConst(g_base + kCityArea, kNowhere);
+    if (!tracksLie()) put(g_base + kGroundTex, white);
+    float is[2], area[4];
+    if (!g_ground.city && rd(g_base + kCityArea, area) && !std::memcmp(area, kCity, sizeof area)) g_ground.city = writeConst(g_base + kCityArea, kNowhere);
     if (rd(g_base + kFarGrass, is) && std::memcmp(is, kNoGrass, sizeof is) && is[0] >= 0.f && is[0] <= 5000.f && is[1] >= is[0] && is[1] <= 10000.f) {
         std::memcpy(g_ground.ownGrass, is, sizeof is);
         g_ground.grass = writeRaw(g_base + kFarGrass, kNoGrass, sizeof kNoGrass);
@@ -384,6 +400,146 @@ void fallingOn() {
     put(g_base + kDrawPass, uint8_t{1});
     landing(true);
     numbers();
+}
+
+// ---- tracks
+
+struct Tracks {
+    snow_tracks::Sheet sheet;
+    uintptr_t texture = 0;  // the one that lies on the ground now
+    struct Old { uintptr_t texture; uint64_t at; };
+    std::vector<Old> old;
+    uint64_t made = 0, filled = 0, found = 0, wheelsAt = 0;
+    uint32_t next = 0;      // the vehicle to look at next
+    std::vector<uintptr_t> sets, finding;
+    struct Wheel { float x, y; uint64_t at; };
+    std::unordered_map<uintptr_t, Wheel> wheels;
+    int failed = 0;
+    bool said = false;
+} g_tracks;
+
+bool tracksLie() { return g_tracks.texture != 0; }
+
+struct TextureFill { alignas(16) const void* from; size_t bytes; uint64_t rest[4]; };
+struct TextureWords { alignas(16) uint8_t bytes[32]; };
+
+// A texture of the game's from blocks of BC1, or 0. The picture is copied before it returns.
+uintptr_t makeTexture(const void* blocks, size_t bytes, uint32_t side) {
+    uint64_t all = 0, out = 0;
+    if (!rd(g_base + kTexMemory + 0x30, all) || !rd(g_base + kTexMemory + 0x58, out) || (all >= out && all - out < bytes + (96ull << 20))) return 0;
+    TextureFill fill{blocks, bytes, {}};
+    TextureWords words{}, none{};
+    using Describe = void (*)(uint8_t*, uint8_t, uint32_t, uint32_t, uint32_t, uint8_t, uint8_t, uint32_t, uint8_t);
+    using Make = uintptr_t (*)(uint64_t, const uint8_t*, uint32_t, uint32_t, const TextureFill*, uint32_t, uint8_t, const TextureWords*, size_t, size_t);
+    __try {
+        reinterpret_cast<Describe>(g_base + kTexDescribe)(words.bytes, 71, side, side, 1, 0, 0xFF, 1, 1);  // 71: BC1
+        return reinterpret_cast<Make>(g_base + kTexMake)(0x3EB2F795D1A81BC6ull, words.bytes, 0, 2, &fill, 8, 0, &none, 0, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+void freeTexture(uintptr_t texture) {
+    __try { reinterpret_cast<uint32_t (*)(uintptr_t)>(g_base + kTexFree)(texture); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+// Off the ground at once. The textures are let go of a while later: a frame on its way may still use them.
+void tracksOff() {
+    Tracks& t = g_tracks;
+    if (t.texture) t.old.push_back({t.texture, GetTickCount64()});
+    t.texture = 0;
+    t.sheet.clear();
+    t.wheels.clear();
+    t.sets.clear();
+}
+
+void letGo(uint64_t now, bool all) {
+    auto& old = g_tracks.old;
+    size_t n = 0;
+    while (n < old.size() && (all || now - old[n].at > 1500)) freeTexture(old[n++].texture);
+    old.erase(old.begin(), old.begin() + static_cast<ptrdiff_t>(n));
+}
+
+struct WheelSet { uint32_t other, count; uintptr_t list; };
+struct Contact { uint32_t touch, other[3]; float at[3]; };
+
+// The wheel sets of vehicles near the camera: some of the vehicles there can be at each look.
+void findSets(const float (&camera)[3]) {
+    Tracks& t = g_tracks;
+    uint32_t rows = 0, per = 0;
+    uintptr_t slots = 0, pool = 0, first = 0, size = 0;
+    if (!rd(g_base + kVehicles, rows) || !rd(g_base + kSlotsPer, per) || !rd(g_base + kSlots, slots) || !rd(g_base + kWheelSets, pool) ||
+        !rd(pool + 0x320, first) || !rd(pool + 0x328, size) || !rows || rows > 0x4000 || !per || per > 4096 || !slots || !first || !size || size > 1u << 20) return;
+    const uint32_t end = t.next + 1024 < rows ? t.next + 1024 : rows;
+    for (uint32_t n = t.next; n < end; ++n) {
+        uint16_t i;
+        if (!rd(slots + (uintptr_t{n} * per + 0x32) * 2, i) || i == 0xFFFF) continue;
+        const uintptr_t set = first + i * size;
+        WheelSet head;
+        uintptr_t wheel = 0;
+        float at[3];
+        if (!rd(set + 0x90, head) || !head.count || head.count > 16 || !rd(head.list, wheel) || !rd(wheel + 0xB0, at)) continue;
+        if (!(std::hypot(at[0] - camera[0], at[1] - camera[1]) < 90.f) || !(std::fabs(at[2] - camera[2]) < 100.f)) continue;
+        bool there = false;
+        for (uintptr_t s : t.finding) there |= s == set;
+        if (!there && t.finding.size() < 96) t.finding.push_back(set);
+    }
+    t.next = end;
+    if (end < rows) return;
+    t.next = 0;
+    t.sets.swap(t.finding);
+    t.finding.clear();
+}
+
+void followWheels(uint64_t now) {
+    Tracks& t = g_tracks;
+    for (uintptr_t set : t.sets) {
+        WheelSet head;
+        uintptr_t list[16];
+        if (!rd(set + 0x90, head) || !head.count || head.count > 16 || !readRaw(head.list, list, head.count * sizeof list[0])) continue;
+        for (uint32_t i = 0; i < head.count; ++i) {
+            Contact c;
+            if (list[i] < 0x10000 || !rd(list[i] + 0xA0, c)) continue;
+            if (!c.touch || !std::isfinite(c.at[0]) || !std::isfinite(c.at[1])) {
+                t.wheels.erase(list[i]);  // in the air: its track ends
+                continue;
+            }
+            const float half = head.count == 2 ? 0.075f : 0.13f;
+            auto [w, begins] = t.wheels.try_emplace(list[i], Tracks::Wheel{c.at[0], c.at[1], now});
+            const float moved = std::hypot(c.at[0] - w->second.x, c.at[1] - w->second.y);
+            if (!begins) {
+                w->second.at = now;
+                if (moved < 0.06f) continue;  // it stands
+                if (moved < 8.f) t.sheet.line(w->second.x, w->second.y, c.at[0], c.at[1], half, snow_tracks::kRolled, 5);
+            } else {
+                t.sheet.line(c.at[0], c.at[1], c.at[0], c.at[1], half, snow_tracks::kRolled, 0);
+            }
+            w->second = {c.at[0], c.at[1], now};
+        }
+    }
+    for (auto w = t.wheels.begin(); w != t.wheels.end();) w = now - w->second.at > 1000 ? t.wheels.erase(w) : std::next(w);
+}
+
+void layTracks(uint64_t now) {
+    Tracks& t = g_tracks;
+    if (!t.sheet.dirty || now - t.made < 100 || t.old.size() > 24 || t.failed >= 10) return;
+    t.made = now;
+    const auto& blocks = t.sheet.packed();
+    const uintptr_t texture = makeTexture(blocks.data(), blocks.size() * sizeof blocks[0], snow_tracks::kSide);
+    if (!texture) {
+        if (++t.failed == 10) say("snow: no tracks: the game makes no texture for them");
+        return;
+    }
+    t.failed = 0;
+    t.sheet.dirty = false;
+    const float area[4] = {t.sheet.x, t.sheet.y, t.sheet.x + snow_tracks::kSpan, t.sheet.y + snow_tracks::kSpan};
+    float is[4];
+    if (!rd(g_base + kCityArea, is) || (std::memcmp(is, area, sizeof is) && !writeConst(g_base + kCityArea, area))) {
+        t.old.push_back({texture, now});
+        return;
+    }
+    put(g_base + kGroundTex, texture);
+    if (t.texture) t.old.push_back({t.texture, now});
+    t.texture = texture;
+    if (!t.said) say("snow: tracks lie on the ground (%zu vehicles near)", t.sets.size());
+    t.said = true;
 }
 
 // ---- the shaders
@@ -554,16 +710,48 @@ const char* init(uintptr_t image, uint32_t build, void (*log)(const char*)) {
     g_log = log;
     if (!image || build != kBuild) return "game_build";
     // The numbers no other build has at these places, and the two functions, in code that can run.
-    float look[kLookCount], city[2];
+    float look[kLookCount], city[4];
     if (!rd(image + kLook, look) || !rd(image + kCityArea, city) || std::memcmp(city, kCity, sizeof city)) return "city_area";
-    for (uintptr_t fn : {kBufLock, kBufUnlock}) {
+    for (uintptr_t fn : {kBufLock, kBufUnlock, kTexDescribe, kTexMake, kTexFree}) {
         MEMORY_BASIC_INFORMATION mi{};
         if (!VirtualQuery(reinterpret_cast<const void*>(image + fn), &mi, sizeof mi) ||
-            !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return "buffer_lock";
+            !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return "game_function";
     }
     g_base = image;
     return nullptr;
 }
+
+bool tracksOn(float (&camera)[3]) {
+    if (!g_base || !g_ground.on || !g_ground.built || !g_ground.city || g_tracks.failed >= 10) return false;
+    return rd(g_ground.renderer + kCamera, camera) && std::isfinite(camera[0]) && std::isfinite(camera[1]) && std::isfinite(camera[2]) &&
+           std::fabs(camera[0]) < 1.0e5f && std::fabs(camera[1]) < 1.0e5f;
+}
+
+void tracks(uint64_t now) {
+    if (!g_base) return;
+    if (!g_tracks.old.empty()) letGo(now, false);
+    float camera[3];
+    if (!tracksOn(camera)) return;
+    Tracks& t = g_tracks;
+    t.sheet.around(camera[0], camera[1]);
+    if (now - t.found >= 50) {
+        t.found = now;
+        findSets(camera);
+    }
+    if (now - t.wheelsAt >= 12) {
+        t.wheelsAt = now;
+        followWheels(now);
+    }
+    // All of it once in 32 looks: full again in some 10 minutes, or in 3 while it snows hard.
+    const uint64_t every = g_wantFalling > 0.f ? static_cast<uint64_t>(70 - 40 * g_wantFalling) : 90;
+    if (now - t.filled >= every) {
+        t.filled = now;
+        t.sheet.fill(1);
+    }
+    layTracks(now);
+}
+
+void print(float ax, float ay, float bx, float by, float half) { g_tracks.sheet.line(ax, ay, bx, by, half, snow_tracks::kStepped, 0); }
 
 bool set(bool ground, float falling) {
     if (!g_base) return false;
