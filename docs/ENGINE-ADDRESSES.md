@@ -33,7 +33,8 @@ program; any other is left alone.
 | 0x09E6FC60, 0x09E6FC5C | The table of the kinds and its count (26). Kind 4 is named 0x62F8544C, `hail_drop` | source |
 | 0x08617FD0 | Three floats: the way to the sun. Used only when its length is 1 | source |
 | 0x075DF048, 0x06793C18 | The ID3D12Device the game keeps, and its import of D3D12XboxCreateDevice. Slots 10 and 86 of the device's table (CreateGraphicsPipelineState, CreatePipelineState) are ours while the client is loaded | source |
-| 0x0501F4A0, 0x05204E60, 0x04FB0380 | Describe, make and free a texture: the tracks' picture, 2048 x 2048 in BC1 | source |
+| 0x0501F4A0, 0x05204E60, 0x04FB0380 | Describe, make and free a texture: the tracks' two pictures, 1024 x 1024: BC1 as the ground's texture, B5G6R5 for near the camera | source |
+| 0x025E4610 | Hooked (MinHook) from the first tracks on, only when our snow pass is in use: the renderer's binding of the near tiles, (renderer, slot, slot, which). During the call the texture at +0x160 and the twelve numbers at +0x168 + 0x30 x the byte at +0x1F8 are ours | source |
 | 0x071C2808 | The memory for textures: all +0x30, given out +0x58. No picture is made with less than 96 MB left | source |
 | 0x0ABBDFE0, 0x0ABBDFE4, 0x0ABBDFF0, 0x0ABBE000 | How many vehicles the slots are for, slots of one, their table (uint16, slot 0x32), and the wheel sets' pool (first +0x320, size +0x328). A set: count +0x94 (1 to 16), wheels +0x98; a wheel: touches the ground +0xA0, where +0xB0. Read only | source |
 | 0x05121690, 0x04E8ABE0 | Lock and unlock a buffer for writing (a 64-byte lock: buffer at +0x30, 3 at +0x3C) | source |

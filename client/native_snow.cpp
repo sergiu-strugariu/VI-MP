@@ -3,13 +3,14 @@
 //
 // Ported from Dynamic Weather & Seasons, src/snow/native.rs, drops.rs, flakes.rs and kinds.rs, commit de89393
 // (0.9.1), https://github.com/kGierek/dynamic-weather-seasons, by lagman-kgierek, GPL-3.0-or-later. Changed: C++, on the
-// game's script thread, no tracks and
-// prints, the same snow on all vehicles, and one box of flakes that fits the game's own list of particles.
+// game's script thread, tracks that only press the snow (snow_tracks.h), the same snow on all vehicles, and one box of
+// flakes that fits the game's own list of particles.
 #include "native_snow.h"
 #include "snow_shader.h"
 #include "snow_tracks.h"
 
 #include <windows.h>
+#include <MinHook.h>
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -42,6 +43,7 @@ constexpr uintptr_t kTexDescribe = 0x0501F4A0;  // fills a texture's description
 constexpr uintptr_t kTexMake    = 0x05204E60;  // a texture from a picture in memory
 constexpr uintptr_t kTexFree    = 0x04FB0380;  // lets go of a texture
 constexpr uintptr_t kTexMemory  = 0x071C2808;  // the memory for them: all at +0x30, given out +0x58
+constexpr uintptr_t kBindNear   = 0x025E4610;  // binds the snow pass's near tiles: (renderer, slot, slot, which)
 constexpr uintptr_t kVehicles   = 0x0ABBDFE0;  // uint32: how many vehicles the slots are for
 constexpr uintptr_t kSlotsPer   = 0x0ABBDFE4;  // uint32: component slots of one
 constexpr uintptr_t kSlots      = 0x0ABBDFF0;  // pointer: their table (uint16)
@@ -60,6 +62,8 @@ constexpr size_t kKindSize = 0x240, kRecord = 0x110;
 constexpr size_t kComes = 0x00, kDoes = 0xE4, kLeaves = 0xFC;  // in the shaders' copy: what comes of it where it lands
 constexpr size_t kCopyDepth = 0x40, kCopyColour = 0x98, kDepth = 0x128, kRates = 0x98, kSpeeds = 0x60, kKeySize = 0x20, kKeyValue = 0x10;
 constexpr uintptr_t kCamera = 0x2E0;  // 3 floats, in the renderer
+constexpr uintptr_t kNearTex = 0x160, kNearWords = 0x168, kNearSet = 0x1F8;  // in the renderer: the near tiles' texture, their numbers (3 x 12), which of them
+constexpr uint32_t kOurPictures = 0x534E4F57;  // what our snow pass looks for in the ninth of these numbers
 constexpr float kNowhere[4] = {1.0e9f, 1.0e9f, 4608.f, 4096.f}, kCity[4] = {-3584.f, -4096.f, 4608.f, 4096.f}, kNoGrass[2] = {1.0e6f, 1.0e6f + 1.0e6f / 104.5f};
 // kNoGrass also tells the far fields' shader that snow lies, and that plants up to 4.5 m are white (100 + 4.5).
 constexpr float kOwnDepth = 27.f, kDeeper = 42.86f;  // m: the box the flakes fall in, four times as large
@@ -157,9 +161,10 @@ void unlockBuffer(BufferLock& lock) {
 
 bool tracksLie();
 void tracksOff();
+std::atomic<bool> g_nearLies{false};  // our own picture is there in place of the game's cover tiles
 
 // The game's look leaves everything bare that is not almost level: 13 numbers for the terrain, then 13 for the rest.
-void fuller(const float (&own)[kLookCount], float (&to)[kLookCount]) {
+void fuller(const float (&own)[kLookCount], float (&to)[kLookCount], bool pressed) {
     std::memcpy(to, own, sizeof to);
     to[5] = -0.25f;          // less cover from the start, with more lean and strength for it
     to[6] = 2.f / 0.75f;     // how far a surface may lean before no snow stays on it
@@ -167,15 +172,18 @@ void fuller(const float (&own)[kLookCount], float (&to)[kLookCount]) {
     to[12] = to[25] = 0.075f;  // from which strength on it is drawn
     to[19] = own[19] > 0.9f ? own[19] : 0.9f;
     to[23] = own[23] > 4.f ? own[23] : 4.f;
-    to[1] = to[14] = 0.f;    // no cover tiles near the camera: the game ships none
-    to[2] = to[15] = 1.f;
+    // How near the camera the cover tiles count: the game ships none, so nowhere, or as far as our own picture goes.
+    constexpr float over = snow_tracks::kNearEnd - snow_tracks::kNearFull;
+    to[1] = to[14] = pressed ? 1.f / over : 0.f;
+    to[2] = to[15] = pressed ? 1.f - snow_tracks::kNearEnd / over : 1.f;
 }
 
 void look(bool on) {
-    float own[kLookCount], ours[kLookCount], is[kLookCount];
+    float own[kLookCount], ours[2][kLookCount], is[kLookCount];
     if (!rd(g_base + kLook, own)) return;
     for (float f : own) if (!std::isfinite(f) || std::fabs(f) > 1.0e6f) return;
-    fuller(own, ours);
+    fuller(own, ours[0], false);
+    fuller(own, ours[1], true);
     uintptr_t buffer = 0;
     uint32_t shape[2]{};
     if (!rd(g_ground.renderer + kLookBuf, buffer) || !rd(buffer + 8, shape) || shape[0] != 2 || (shape[1] & 0xFFF) != 0x34) return;
@@ -183,14 +191,14 @@ void look(bool on) {
     const uintptr_t at = lockBuffer(buffer, lock);
     if (!at) return;
     float to[kLookCount];
-    std::memcpy(to, on ? ours : own, sizeof to);
+    std::memcpy(to, on ? ours[g_nearLies.load()] : own, sizeof to);
     // A number the game's shaders never read: ours reads there how much snow is on vehicles.
     if (on && carsCovered() && g_onCars > 0.f) to[21] = kCarsNone + (kCarsAll - kCarsNone) * std::round(g_onCars * 32.f) / 32.f;
     auto known = [](const float (&a)[kLookCount], const float (&b)[kLookCount]) {
         return !std::memcmp(a, b, 21 * sizeof(float)) && !std::memcmp(a + 22, b + 22, 4 * sizeof(float));
     };
-    // Only over the one or the other of these two.
-    if (rd(at, is) && std::memcmp(is, to, sizeof is) && (known(is, own) || known(is, ours)))
+    // Only over the one or the other of these.
+    if (rd(at, is) && std::memcmp(is, to, sizeof is) && (known(is, own) || known(is, ours[0]) || known(is, ours[1])))
         writeRaw(at, to, sizeof to);
     const bool now = rd(at, is) && !std::memcmp(is, to, sizeof is);
     unlockBuffer(lock);
@@ -407,12 +415,19 @@ void fallingOn() {
 struct Tracks {
     snow_tracks::Sheet sheet;
     uintptr_t texture = 0;  // the one that lies on the ground now
-    struct Old { uintptr_t texture; uint64_t at; };
+    struct Old { uintptr_t texture; uint64_t at; uint32_t frame; };
     std::vector<Old> old;
+    snow_tracks::Near close;
+    uintptr_t nearTexture = 0;
+    std::vector<Old> oldNear;
+    uint64_t nearMade = 0, movedAt = 0;
+    int nearFailed = 0;
+    bool nearHooked = false, nearAsked = false;
     uint64_t made = 0, filled = 0, found = 0, wheelsAt = 0;
     uint32_t next = 0;      // the vehicle to look at next
     std::vector<uintptr_t> sets, finding;
-    struct Wheel { float x, y; uint64_t at; };
+    struct Wheel { float x, y; uint64_t at; double come; };
+    std::unordered_map<uintptr_t, std::pair<snow_tracks::Rolls, uint64_t>> rolls;  // of each wheel set
     std::unordered_map<uintptr_t, Wheel> wheels;
     int failed = 0;
     bool said = false;
@@ -420,11 +435,63 @@ struct Tracks {
 
 bool tracksLie() { return g_tracks.texture != 0; }
 
+// What the snow pass is given for its near tiles. The thread that records the pass reads it.
+struct Tile { uintptr_t texture = 0, renderer = 0; float x = 0, north = 0; } g_tile;
+std::mutex g_tileLock;
+std::atomic<uint32_t> g_frames{0};  // the pass asks once a frame
+using BindNear = void (*)(uintptr_t, uint32_t, uint32_t, uint32_t);
+BindNear g_bindNear = nullptr;
+
+// Our picture stands in the renderer only for this one call.
+void onBindNear(uintptr_t renderer, uint32_t texture, uint32_t numbers, uint32_t which) {
+    g_frames.fetch_add(1);
+    Tile t;
+    {
+        std::lock_guard<std::mutex> lock(g_tileLock);
+        t = g_tile;
+    }
+    uint8_t set = 0;
+    if (!t.texture || t.renderer != renderer || which != 0 || !rd(renderer + kNearSet, set) || set > 2) return g_bindNear(renderer, texture, numbers, which);
+    const uintptr_t at = renderer + kNearTex, words = renderer + kNearWords + set * 0x30u;
+    // One tile as large as the picture, everywhere the same, and where it lies.
+    uint32_t to[12]{}, had[12];
+    uintptr_t hadTexture = 0;
+    const float half = snow_tracks::kSpan / 2, own[4] = {snow_tracks::kSpan, snow_tracks::kSpan, t.x + half, -(t.north - half)}, corner[2] = {t.x, t.north};
+    std::memcpy(to, own, sizeof own);
+    to[6] = 0xFF000000u;
+    to[7] = static_cast<uint32_t>(snow_tracks::kSpan) << 16 | snow_tracks::kSide;
+    to[8] = kOurPictures;
+    std::memcpy(to + 9, corner, sizeof corner);
+    if (!rd(at, hadTexture) || !rd(words, had)) return g_bindNear(renderer, texture, numbers, which);
+    put(at, t.texture);
+    put(words, to);
+    g_bindNear(renderer, texture, numbers, which);
+    put(at, hadTexture);
+    put(words, had);
+}
+
+// Without our snow pass the picture would mean nothing: then there are the tracks farther off alone.
+bool hookNear() {
+    Tracks& t = g_tracks;
+    if (t.nearAsked) return t.nearHooked;
+    if (!carsCovered()) return false;
+    t.nearAsked = true;
+    const auto status = MH_Initialize();
+    void* target = reinterpret_cast<void*>(g_base + kBindNear);
+    if ((status == MH_OK || status == MH_ERROR_ALREADY_INITIALIZED) &&
+        MH_CreateHook(target, reinterpret_cast<void*>(&onBindNear), reinterpret_cast<void**>(&g_bindNear)) == MH_OK) {
+        if (MH_EnableHook(target) == MH_OK) t.nearHooked = true;
+        else MH_RemoveHook(target);
+    }
+    say("snow: pressed tracks near the camera: %s", t.nearHooked ? "ready" : "the game's function cannot be taken");
+    return t.nearHooked;
+}
+
 struct TextureFill { alignas(16) const void* from; size_t bytes; uint64_t rest[4]; };
 struct TextureWords { alignas(16) uint8_t bytes[32]; };
 
-// A texture of the game's from blocks of BC1, or 0. The picture is copied before it returns.
-uintptr_t makeTexture(const void* blocks, size_t bytes, uint32_t side) {
+// A texture of the game's from blocks of BC1, or with a colour for each point to be read as an array of one, or 0. The picture is copied before it returns.
+uintptr_t makeTexture(const void* blocks, size_t bytes, uint32_t side, bool pressed) {
     uint64_t all = 0, out = 0;
     if (!rd(g_base + kTexMemory + 0x30, all) || !rd(g_base + kTexMemory + 0x58, out) || (all >= out && all - out < bytes + (96ull << 20))) return 0;
     TextureFill fill{blocks, bytes, {}};
@@ -432,7 +499,8 @@ uintptr_t makeTexture(const void* blocks, size_t bytes, uint32_t side) {
     using Describe = void (*)(uint8_t*, uint8_t, uint32_t, uint32_t, uint32_t, uint8_t, uint8_t, uint32_t, uint8_t);
     using Make = uintptr_t (*)(uint64_t, const uint8_t*, uint32_t, uint32_t, const TextureFill*, uint32_t, uint8_t, const TextureWords*, size_t, size_t);
     __try {
-        reinterpret_cast<Describe>(g_base + kTexDescribe)(words.bytes, 71, side, side, 1, 0, 0xFF, 1, 1);  // 71: BC1
+        reinterpret_cast<Describe>(g_base + kTexDescribe)(words.bytes, pressed ? 85 : 71, side, side, 1, 0, 0xFF, 1, 1);  // 71: BC1, 85: B5G6R5
+        if (pressed) words.bytes[0xD] |= 0x80;
         return reinterpret_cast<Make>(g_base + kTexMake)(0x3EB2F795D1A81BC6ull, words.bytes, 0, 2, &fill, 8, 0, &none, 0, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
@@ -440,20 +508,36 @@ void freeTexture(uintptr_t texture) {
     __try { reinterpret_cast<uint32_t (*)(uintptr_t)>(g_base + kTexFree)(texture); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+void nearOff() {
+    Tracks& t = g_tracks;
+    g_nearLies = false;
+    {
+        std::lock_guard<std::mutex> lock(g_tileLock);
+        g_tile = Tile{};
+    }
+    if (t.nearTexture) t.oldNear.push_back({t.nearTexture, GetTickCount64(), g_frames.load()});
+    t.nearTexture = 0;
+}
+
 // Off the ground at once. The textures are let go of a while later: a frame on its way may still use them.
 void tracksOff() {
     Tracks& t = g_tracks;
-    if (t.texture) t.old.push_back({t.texture, GetTickCount64()});
+    if (t.texture) t.old.push_back({t.texture, GetTickCount64(), g_frames.load()});
     t.texture = 0;
     t.sheet.clear();
+    nearOff();
+    t.close.clear();
     t.wheels.clear();
+    t.rolls.clear();
     t.sets.clear();
 }
 
-void letGo(uint64_t now, bool all) {
-    auto& old = g_tracks.old;
+// Not before some more frames were drawn: one may be held up. After 5 s none is on its way.
+void letGo(uint64_t now, std::vector<Tracks::Old>& old) {
     size_t n = 0;
-    while (n < old.size() && (all || now - old[n].at > 1500)) freeTexture(old[n++].texture);
+    const uint32_t frame = g_frames.load();
+    const uint64_t least = g_tracks.nearHooked ? 600 : 1500;
+    while (n < old.size() && now - old[n].at > least && (!g_tracks.nearHooked || frame - old[n].frame > 8 || now - old[n].at > 5000)) freeTexture(old[n++].texture);
     old.erase(old.begin(), old.begin() + static_cast<ptrdiff_t>(n));
 }
 
@@ -488,41 +572,90 @@ void findSets(const float (&camera)[3]) {
     t.finding.clear();
 }
 
-void followWheels(uint64_t now) {
+void followWheels(uint64_t now, const float (&camera)[3]) {
     Tracks& t = g_tracks;
     for (uintptr_t set : t.sets) {
         WheelSet head;
         uintptr_t list[16];
         if (!rd(set + 0x90, head) || !head.count || head.count > 16 || !readRaw(head.list, list, head.count * sizeof list[0])) continue;
+        struct On { uintptr_t wheel; Tracks::Wheel* was; float x, y, z, moved; } on[16];
+        uint32_t n = 0;
+        double from[2]{}, to[2]{};
+        uint32_t went = 0;
         for (uint32_t i = 0; i < head.count; ++i) {
             Contact c;
             if (list[i] < 0x10000 || !rd(list[i] + 0xA0, c)) continue;
-            if (!c.touch || !std::isfinite(c.at[0]) || !std::isfinite(c.at[1])) {
+            if (!c.touch || !std::isfinite(c.at[0]) || !std::isfinite(c.at[1]) || !std::isfinite(c.at[2])) {
                 t.wheels.erase(list[i]);  // in the air: its track ends
                 continue;
             }
-            const float half = head.count == 2 ? 0.075f : 0.13f;
-            auto [w, begins] = t.wheels.try_emplace(list[i], Tracks::Wheel{c.at[0], c.at[1], now});
+            auto [w, begins] = t.wheels.try_emplace(list[i], Tracks::Wheel{c.at[0], c.at[1], now, 0});
+            w->second.at = now;
             const float moved = std::hypot(c.at[0] - w->second.x, c.at[1] - w->second.y);
-            if (!begins) {
-                w->second.at = now;
-                if (moved < 0.06f) continue;  // it stands
-                if (moved < 8.f) t.sheet.line(w->second.x, w->second.y, c.at[0], c.at[1], half, snow_tracks::kRolled, 5);
-            } else {
-                t.sheet.line(c.at[0], c.at[1], c.at[0], c.at[1], half, snow_tracks::kRolled, 0);
+            on[n++] = {list[i], &w->second, c.at[0], c.at[1], c.at[2], moved};  // these stay where they are as others come
+            if (moved < 0.06f || moved >= 8.f) continue;
+            from[0] += w->second.x, from[1] += w->second.y, to[0] += c.at[0], to[1] += c.at[1];
+            ++went;
+        }
+        if (!went) continue;  // it stands
+        auto& [way, seen] = t.rolls[set];
+        seen = now;
+        way.turn(from[0] / went, from[1] / went, to[0] / went, to[1] / went);
+        const double goes = (to[0] - from[0]) * way.ux + (to[1] - from[1]) * way.uy < 0 ? -1 : 1;
+        const float half = head.count == 2 ? 0.075f : 0.13f;
+        for (uint32_t i = 0; i < n; ++i) {
+            Tracks::Wheel& w = *on[i].was;
+            if (on[i].moved < 0.06f) continue;
+            if (on[i].moved < 8.f) {
+                t.sheet.line(w.x, w.y, on[i].x, on[i].y, half, snow_tracks::kRolled);
+                int behind = 0;
+                for (uint32_t k = 0; k < n; ++k)
+                    behind += ((on[k].x - on[i].x) * way.ux + (on[k].y - on[i].y) * way.uy) * goes > 0.5;
+                const snow_tracks::Near::Tyre tyre{way.at(w.x, w.y), way.at(on[i].x, on[i].y), behind};
+                t.close.line(w.x, w.y, on[i].x, on[i].y, half, on[i].z, &tyre);
+                if (std::hypot(on[i].x - camera[0], on[i].y - camera[1]) < snow_tracks::kNearFull) t.movedAt = now;
             }
-            w->second = {c.at[0], c.at[1], now};
+            w.x = on[i].x, w.y = on[i].y;
         }
     }
     for (auto w = t.wheels.begin(); w != t.wheels.end();) w = now - w->second.at > 1000 ? t.wheels.erase(w) : std::next(w);
+    for (auto r = t.rolls.begin(); r != t.rolls.end();) r = now - r->second.second > 60000 ? t.rolls.erase(r) : std::next(r);
+}
+
+// The picture for near the camera: often while something rolls there, so that a track ends under its wheel.
+void layNear(uint64_t now) {
+    Tracks& t = g_tracks;
+    if (t.close.empty() || !t.close.dirty || t.nearFailed >= 10 || t.oldNear.size() > 48 || !hookNear()) return;
+    if (now - t.nearMade < (now - t.movedAt < 200 ? 30u : 100u)) return;
+    t.nearMade = now;
+    const auto& points = t.close.points();
+    const uintptr_t texture = makeTexture(points.data(), points.size() * sizeof points[0], snow_tracks::kSide, true);
+    if (!texture) {
+        if (++t.nearFailed == 10) {
+            nearOff();
+            g_next = 0;
+            say("snow: no pressed tracks: the game makes no texture for them");
+        }
+        return;
+    }
+    t.nearFailed = 0;
+    t.close.dirty = false;
+    {
+        std::lock_guard<std::mutex> lock(g_tileLock);
+        g_tile = Tile{texture, g_ground.renderer, t.close.x, t.close.y + snow_tracks::kSpan};
+    }
+    if (t.nearTexture) t.oldNear.push_back({t.nearTexture, now, g_frames.load()});
+    else say("snow: pressed tracks lie near the camera");
+    t.nearTexture = texture;
+    if (!g_nearLies.exchange(true)) g_next = 0;  // the look says from now on how far it counts
 }
 
 void layTracks(uint64_t now) {
     Tracks& t = g_tracks;
-    if (!t.sheet.dirty || now - t.made < 100 || t.old.size() > 24 || t.failed >= 10) return;
+    if (!t.sheet.dirty || now - t.made < 250 || t.old.size() > 24 || t.failed >= 10) return;
     t.made = now;
     const auto& blocks = t.sheet.packed();
-    const uintptr_t texture = makeTexture(blocks.data(), blocks.size() * sizeof blocks[0], snow_tracks::kSide);
+    const uintptr_t texture = makeTexture(blocks.data(), blocks.size() * sizeof blocks[0], snow_tracks::kSide, false);
     if (!texture) {
         if (++t.failed == 10) say("snow: no tracks: the game makes no texture for them");
         return;
@@ -532,11 +665,11 @@ void layTracks(uint64_t now) {
     const float area[4] = {t.sheet.x, t.sheet.y, t.sheet.x + snow_tracks::kSpan, t.sheet.y + snow_tracks::kSpan};
     float is[4];
     if (!rd(g_base + kCityArea, is) || (std::memcmp(is, area, sizeof is) && !writeConst(g_base + kCityArea, area))) {
-        t.old.push_back({texture, now});
+        t.old.push_back({texture, now, g_frames.load()});
         return;
     }
     put(g_base + kGroundTex, texture);
-    if (t.texture) t.old.push_back({t.texture, now});
+    if (t.texture) t.old.push_back({t.texture, now, g_frames.load()});
     t.texture = texture;
     if (!t.said) say("snow: tracks lie on the ground (%zu vehicles near)", t.sets.size());
     t.said = true;
@@ -698,6 +831,11 @@ void early(uintptr_t image, uint32_t build) {
 
 void unhook() {
     uintptr_t is = 0;
+    if (g_tracks.nearHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(g_base + kBindNear));
+        MH_RemoveHook(reinterpret_cast<void*>(g_base + kBindNear));
+        g_tracks.nearHooked = g_tracks.nearAsked = false;
+    }
     if (const uintptr_t table = g_table.exchange(0)) {  // only where ours still are
         if (rd(table + 8 * kSlotStream, is) && is == reinterpret_cast<uintptr_t>(&onStream)) putPointer(table + 8 * kSlotStream, reinterpret_cast<uintptr_t>(g_stream.load()));
         if (rd(table + 8 * kSlotGraphics, is) && is == reinterpret_cast<uintptr_t>(&onGraphics)) putPointer(table + 8 * kSlotGraphics, reinterpret_cast<uintptr_t>(g_graphics.load()));
@@ -712,7 +850,7 @@ const char* init(uintptr_t image, uint32_t build, void (*log)(const char*)) {
     // The numbers no other build has at these places, and the two functions, in code that can run.
     float look[kLookCount], city[4];
     if (!rd(image + kLook, look) || !rd(image + kCityArea, city) || std::memcmp(city, kCity, sizeof city)) return "city_area";
-    for (uintptr_t fn : {kBufLock, kBufUnlock, kTexDescribe, kTexMake, kTexFree}) {
+    for (uintptr_t fn : {kBufLock, kBufUnlock, kTexDescribe, kTexMake, kTexFree, kBindNear}) {
         MEMORY_BASIC_INFORMATION mi{};
         if (!VirtualQuery(reinterpret_cast<const void*>(image + fn), &mi, sizeof mi) ||
             !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return "game_function";
@@ -729,29 +867,33 @@ bool tracksOn(float (&camera)[3]) {
 
 void tracks(uint64_t now) {
     if (!g_base) return;
-    if (!g_tracks.old.empty()) letGo(now, false);
+    letGo(now, g_tracks.old);
+    letGo(now, g_tracks.oldNear);
     float camera[3];
     if (!tracksOn(camera)) return;
     Tracks& t = g_tracks;
     t.sheet.around(camera[0], camera[1]);
+    t.close.around(camera[0], camera[1]);
     if (now - t.found >= 50) {
         t.found = now;
         findSets(camera);
     }
     if (now - t.wheelsAt >= 12) {
         t.wheelsAt = now;
-        followWheels(now);
+        followWheels(now, camera);
     }
     // All of it once in 32 looks: full again in some 10 minutes, or in 3 while it snows hard.
     const uint64_t every = g_wantFalling > 0.f ? static_cast<uint64_t>(70 - 40 * g_wantFalling) : 90;
     if (now - t.filled >= every) {
         t.filled = now;
         t.sheet.fill(1);
+        t.close.fill(1);
     }
     layTracks(now);
+    layNear(now);
 }
 
-void print(float ax, float ay, float bx, float by, float half) { g_tracks.sheet.line(ax, ay, bx, by, half, snow_tracks::kStepped, 0); }
+void print(float ax, float ay, float bx, float by, float half, float z) { g_tracks.close.line(ax, ay, bx, by, half, z); }
 
 bool set(bool ground, float falling) {
     if (!g_base) return false;

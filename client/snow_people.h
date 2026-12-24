@@ -225,7 +225,7 @@ void step(uint64_t now) {
         }
         float print[4];
         if (prints && off < kPrintsNear && one.walk.step(x, y, passed, print) && one.onFoot)
-            native_snow::print(print[0], print[1], print[2], print[3], one.animal ? 0.03f : 0.05f);
+            native_snow::print(print[0], print[1], print[2], print[3], one.animal ? 0.055f : 0.06f, one.animal ? z - 0.5f : z - 1.f);
     }
     for (auto it = g_people.begin(); it != g_people.end();) it = now - it->second.seen > 3000 ? g_people.erase(it) : std::next(it);
     if (clothes && now - saidAt > 60000) {
