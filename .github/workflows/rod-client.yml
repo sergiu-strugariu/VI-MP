@@ -1,0 +1,66 @@
+# Test build of vimp.asi for this branch only: VI:MP 0.3.9 with the wallet functions. Not for a pull request.
+name: Rod test client
+on:
+  push:
+    branches: [test/rod-0.3.9]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
+  VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
+jobs:
+  client:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Fetch libopus
+        run: ./tools/fetch-opus.ps1
+      - name: Fetch V8
+        run: ./tools/fetch-v8.ps1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build ViceHook
+        run: |
+          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
+          git -c init.defaultBranch=main init -q $vh
+          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
+          if ($LASTEXITCODE) { throw 'ViceHook fetch failed' }
+          git -C $vh checkout -q FETCH_HEAD
+          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
+            git -C $vh apply --whitespace=nowarn $_.FullName
+            if ($LASTEXITCODE) { throw "patch $($_.Name) does not apply" }
+          }
+          cmake -S $vh -B "$vh/build" -A x64
+          if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook
+          if ($LASTEXITCODE) { throw 'ViceHook build failed' }
+      - name: Build vimp.asi
+        env:
+          CL: /MP
+        run: |
+          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
+          if ($LASTEXITCODE) { throw 'configure failed' }
+          cmake --build build/client --config Release --parallel --target vimp
+          if ($LASTEXITCODE) { throw 'build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vimp-rod-0.3.9
+          path: build/client/Release/vimp.asi
+          if-no-files-found: error
+      - name: Script function tests
+        run: |
+          cmake --build build/client --config Release --parallel --target scripts_test
+          if ($LASTEXITCODE) { throw 'scripts_test does not build' }
+          & build/client/Release/scripts_test.exe --weapon-remove-test
+          if ($LASTEXITCODE) { throw 'scripts_test failed' }

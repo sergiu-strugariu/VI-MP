@@ -3180,6 +3180,45 @@ int h_model_key(lua_State* L) {
     lua_pushinteger(L, static_cast<lua_Integer>(mapper::name64(luaL_checkstring(L, 1))));
     return 1;
 }
+// GetPlayerWalletCash(): the cash in the player's pocket; nil and why when it cannot be read.
+int l_wallet_cash(lua_State* L) {
+    int64_t amount = 0;
+    const char* error = g_env.walletCash ? g_env.walletCash(amount) : "unsupported";
+    if (!error) {
+        lua_pushinteger(L, static_cast<lua_Integer>(amount));
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, error);
+    return 2;
+}
+
+// AddPlayerWalletCash(amount): true and how much went in, or false and why.
+int l_add_wallet_cash(lua_State* L) {
+    int isInteger = 0;
+    const lua_Integer amount = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isInteger) : 0;
+    if (!isInteger || amount < 1) return blipResult(L, "invalid_amount");
+    int64_t paid = 0;
+    if (const char* error = g_env.addWalletCash ? g_env.addWalletCash(amount, paid) : "unsupported") return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, static_cast<lua_Integer>(paid));
+    return 2;
+}
+
+// AddPlayerInventoryItem(item, count): true and how many went in, or false and why.
+int l_add_inventory_item(lua_State* L) {
+    int isItem = 0, isCount = 0;
+    const lua_Integer item = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isItem) : 0;
+    const lua_Integer count = lua_type(L, 2) == LUA_TNUMBER ? lua_tointegerx(L, 2, &isCount) : 0;
+    if (!isItem || !isCount || count < 1 || count > 25) return blipResult(L, "invalid_amount");
+    int added = 0;
+    const char* error = g_env.addInventoryItem ? g_env.addInventoryItem(static_cast<uint32_t>(item), static_cast<int>(count), added) : "unsupported";
+    if (error) return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, added);
+    return 2;
+}
+
 // GiveWeaponToPed(ped, item, ammo): true once the game took the request; false and why otherwise.
 int h_give_weapon(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
@@ -4237,6 +4276,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");
+    lua_pushcfunction(L, l_wallet_cash);
+    lua_setglobal(L, "GetPlayerWalletCash");
+    lua_pushcfunction(L, l_add_wallet_cash);
+    lua_setglobal(L, "AddPlayerWalletCash");
+    lua_pushcfunction(L, l_add_inventory_item);
+    lua_setglobal(L, "AddPlayerInventoryItem");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_legend, 1);
     lua_setglobal(L, "SetBlipInLegend");
