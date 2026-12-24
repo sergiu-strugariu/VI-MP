@@ -1,4 +1,5 @@
-// The picture of the tracks in the snow (snow_tracks.h): no game, no Windows.
+// The pictures of the tracks in the snow (snow_tracks.h) and the insides of vehicles (snow_cabin.h): no game, no Windows.
+#include "snow_cabin.h"
 #include "snow_tracks.h"
 
 #include <cstdio>
@@ -100,6 +101,47 @@ static void pressed() {
     for (uint16_t c : s.points()) if (c != kAllSnow) { CHECK(false); break; }
 }
 
+// A vehicle 4.6 m long from its back to its front, as high as this at each part of a metre.
+template <class High> static bool cabin(High high, snow_cabin::Box& c) {
+    const snow_cabin::Box b{{-0.9f, -2.3f, -0.6f}, {0.9f, 2.3f, 0.9f}};
+    float top[snow_cabin::kProbes];
+    for (int i = 0; i < snow_cabin::kProbes; ++i) top[i] = high(snow_cabin::along(b, i));
+    return snow_cabin::cabinOf(b, top, c);
+}
+
+static void cabins() {
+    using namespace snow_cabin;
+    Box c;
+    // A saloon: trunk to -1.5, rear window to -0.9, roof to 0.4, windscreen to 1.0, hood.
+    const auto ramp = [](float y, float a, float b, float from, float to) { return from + (to - from) * std::clamp((y - a) / (b - a), 0.f, 1.f); };
+    const auto saloon = [&](float y) { return y < 0 ? ramp(y, -1.5f, -0.9f, 0.4f, 0.8f) : ramp(y, 0.4f, 1.f, 0.8f, 0.35f); };
+    CHECK(cabin(saloon, c) && std::fabs(c.lo[1] + 1.5f) < 0.25f && std::fabs(c.hi[1] - 1.f) < 0.25f && std::fabs(c.hi[2] - 0.64f) < 0.02f);
+    // A van and a hatchback: up to the very end where that is as high as the roof.
+    CHECK(cabin([](float) { return 0.85f; }, c) && c.lo[1] < -2.2f && c.hi[1] > 2.2f);
+    CHECK(cabin([&](float y) { return ramp(y, 0.4f, 1.f, 0.8f, 0.35f); }, c) && c.lo[1] < -2.2f && std::fabs(c.hi[1] - 1.f) < 0.25f);
+    // A pickup: the bed behind the cab is outside.
+    CHECK(cabin([&](float y) { return y < -0.6f ? 0.f : ramp(y, 0.4f, 1.f, 0.8f, 0.35f); }, c) && std::fabs(c.lo[1] + 0.6f) < 0.25f);
+    // Open: only the frame of the windscreen is up there; a bike; nothing was hit.
+    CHECK(!cabin([](float y) { return y > 0.5f && y < 0.9f ? 0.7f : y > 0.9f ? 0.3f : 0.1f; }, c));
+    CHECK(!cabin([](float) { return kNothing; }, c));
+    float top[kProbes];
+    std::fill(top, top + kProbes, 0.8f);
+    CHECK(!cabinOf(Box{{-0.4f, -1.f, -0.5f}, {0.4f, 1.f, 0.9f}}, top, c));
+    // Its rows, for one that stands turned and leans far from the middle of the map.
+    c = Box{{-0.8f, -1.5f, -1.f}, {0.8f, 1.f, 0.6f}};
+    const float a = 0.7f, l = 0.2f, ca = std::cos(a), sa = std::sin(a), cl = std::cos(l), sl = std::sin(l);
+    const float right[3] = {ca, sa, 0}, ahead[3] = {-sa * cl, ca * cl, sl}, up[3] = {sa * sl, -ca * sl, cl}, at[3] = {-2850, -6338, 3};
+    float r[12];
+    rows(c, right, ahead, up, at, r);
+    const auto inside = [&](float x, float y, float z) {
+        float most = 0;
+        const float p[3] = {at[0] + right[0] * x + ahead[0] * y + up[0] * z, at[1] + right[1] * x + ahead[1] * y + up[1] * z, at[2] + right[2] * x + ahead[2] * y + up[2] * z};
+        for (int i = 0; i < 3; ++i) most = std::max(most, std::fabs(r[i * 4] * p[0] + r[i * 4 + 1] * p[1] + r[i * 4 + 2] * p[2] + r[i * 4 + 3]));
+        return most <= 1.f;
+    };
+    CHECK(inside(0.78f, 0.98f, 0.58f) && inside(-0.78f, -1.48f, -0.9f) && !inside(0, 0, 0.62f) && !inside(0, 1.02f, 0) && !inside(-0.82f, 0, 0) && !inside(0, -1.52f, 0));
+}
+
 int main() {
     auto own = std::make_unique<Sheet>();
     Sheet& s = *own;
@@ -140,6 +182,7 @@ int main() {
     s.line(NAN, 0, 1, 1, 0.1f, 0);
     s.line(1e30f, 0, 1, 1, 0.1f, 0);
     pressed();
+    cabins();
     // Somebody walks: prints in turns to the left and the right, and none when he stands, is put elsewhere or rides.
     Walker w;
     float p[4];

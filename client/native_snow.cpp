@@ -10,6 +10,7 @@
 #include "snow_tracks.h"
 
 #include <windows.h>
+#include <intrin.h>
 #include <MinHook.h>
 #include <atomic>
 #include <cmath>
@@ -44,6 +45,14 @@ constexpr uintptr_t kTexMake    = 0x05204E60;  // a texture from a picture in me
 constexpr uintptr_t kTexFree    = 0x04FB0380;  // lets go of a texture
 constexpr uintptr_t kTexMemory  = 0x071C2808;  // the memory for them: all at +0x30, given out +0x58
 constexpr uintptr_t kBindNear   = 0x025E4610;  // binds the snow pass's near tiles: (renderer, slot, slot, which)
+constexpr uintptr_t kConstants  = 0x04E3D460;  // a copy of a shader's numbers for the card: (context, slot, from, bytes)
+constexpr uintptr_t kUse        = 0x04DA8E20;  // what is drawn takes them: (context, slot, copy)
+constexpr uintptr_t kOwn        = 0x025E4674;  // in the binding: how it comes to the thread's own values, 9 bytes, and 10 more
+constexpr uintptr_t kClose      = 0x00511AD0;  // closes a frame, 18 bytes
+constexpr uintptr_t kDraws      = 0x03A0796B;  // in the snow pass: reads the drawn frame's number, 7 bytes
+constexpr uintptr_t kFrameMade  = 0x0A210D10, kFrameDrawn = 0x0A210D14;  // uint32: 0 or 1, of the frame being made and the one being drawn
+constexpr uint64_t kOwnNext = 0x4543B010D1136C0Full, kCloseIs = 0x092AC2C795ADCD3Full, kDrawsIs = 0x3C4D1B6883F35C8Aull;  // what those bytes come to
+constexpr uintptr_t kContext = 0x12A8, kMarks = 0x70C0;  // in the thread's own values; in the context
 constexpr uintptr_t kVehicles   = 0x0ABBDFE0;  // uint32: how many vehicles the slots are for
 constexpr uintptr_t kSlotsPer   = 0x0ABBDFE4;  // uint32: component slots of one
 constexpr uintptr_t kSlots      = 0x0ABBDFF0;  // pointer: their table (uint16)
@@ -63,6 +72,7 @@ constexpr size_t kComes = 0x00, kDoes = 0xE4, kLeaves = 0xFC;  // in the shaders
 constexpr size_t kCopyDepth = 0x40, kCopyColour = 0x98, kDepth = 0x128, kRates = 0x98, kSpeeds = 0x60, kKeySize = 0x20, kKeyValue = 0x10;
 constexpr uintptr_t kCamera = 0x2E0;  // 3 floats, in the renderer
 constexpr uintptr_t kNearTex = 0x160, kNearWords = 0x168, kNearSet = 0x1F8;  // in the renderer: the near tiles' texture, their numbers (3 x 12), which of them
+constexpr uint32_t kCabinsFollow = 0x100;     // and in the twelfth: the insides of vehicles follow
 constexpr uint32_t kOurPictures = 0x534E4F57;  // what our snow pass looks for in the ninth of these numbers
 constexpr float kNowhere[4] = {1.0e9f, 1.0e9f, 4608.f, 4096.f}, kCity[4] = {-3584.f, -4096.f, 4608.f, 4096.f}, kNoGrass[2] = {1.0e6f, 1.0e6f + 1.0e6f / 104.5f};
 // kNoGrass also tells the far fields' shader that snow lies, and that plants up to 4.5 m are white (100 + 4.5).
@@ -443,6 +453,95 @@ using BindNear = void (*)(uintptr_t, uint32_t, uint32_t, uint32_t);
 BindNear g_bindNear = nullptr;
 
 // Our picture stands in the renderer only for this one call.
+// The insides of the nearest vehicles with a roof, for the snow pass. A frame shows its vehicles as they are when it is
+// closed, and is drawn while the next one is made: so they are looked at there, for each of the two numbers frames have.
+struct Told { float rows[kCabins][12]; };
+std::mutex g_cabinLock;
+std::vector<Cabin> g_cabins;
+Told g_told[2];
+bool g_haveCabins = false, g_closeHooked = false;
+using CloseFrame = void (*)();
+CloseFrame g_closeFrame = nullptr;
+
+void tell(Told& to) {
+    for (size_t n = 0; n < kCabins; ++n) {
+        float (&row)[12] = to.rows[n];
+        std::memset(row, 0, sizeof row);
+        row[3] = 2.f;  // nothing is in there
+        if (n >= g_cabins.size()) continue;
+        const Cabin& c = g_cabins[n];
+        uint32_t id = 0, cell = 0;
+        float m[4][4];
+        if (!rd(c.entity + 0x9C, id) || id != c.id || !rd(c.entity + 0x40, m)) continue;
+        std::memcpy(&cell, &m[3][3], 4);
+        const float at[3] = {m[3][0] + static_cast<int16_t>(cell & 0xFFFF) * 32.f, m[3][1] + static_cast<int16_t>(cell >> 16) * 32.f, m[3][2]};
+        const float right[3] = {m[0][0], m[0][1], m[0][2]}, ahead[3] = {m[1][0], m[1][1], m[1][2]}, up[3] = {m[2][0], m[2][1], m[2][2]};
+        float is[12];
+        snow_cabin::rows(c.box, right, ahead, up, at, is);
+        bool good = true;
+        for (float v : is) good &= std::isfinite(v);
+        if (good) std::memcpy(row, is, sizeof is);
+    }
+}
+
+void onCloseFrame() {
+    uint32_t made = 0;
+    if (rd(g_base + kFrameMade, made) && made < 2) {
+        std::lock_guard<std::mutex> lock(g_cabinLock);
+        tell(g_told[made]);
+    }
+    g_closeFrame();
+}
+
+// The thread's own values, as the game's binding comes to them: straight, or by a call the layer under it has put there.
+uintptr_t threadsOwn() {
+    static const uintptr_t by = [] {  // 0: not known, 1: straight, else what is called
+        const uint8_t own[9] = {0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0, 0, 0};
+        uint8_t is[9], next[10];
+        if (!rd(g_base + kOwn, is) || !rd(g_base + kOwn + 9, next) || snow_shader::fnv1a(next, sizeof next) != kOwnNext) return uintptr_t{0};
+        if (!std::memcmp(is, own, sizeof is)) return uintptr_t{1};
+        if (is[0] != 0xE8 || is[5] != 0x0F || is[6] != 0x1F || is[7] != 0x40 || is[8]) return uintptr_t{0};
+        int32_t off;
+        std::memcpy(&off, is + 1, 4);
+        return g_base + kOwn + 5 + off;
+    }();
+    if (!by) return 0;
+    return by == 1 ? static_cast<uintptr_t>(__readgsqword(0x58)) : reinterpret_cast<uintptr_t (*)()>(by)();
+}
+
+// The near tiles' numbers once more, as the game's binding has just done it, with what is told of the vehicles behind them.
+bool bindMore(uint32_t slot, const uint32_t* words, size_t bytes) {
+    uintptr_t own = 0, context = 0;
+    __try {
+        if (!(slot & 0xFFFF) || !rd(threadsOwn(), own) || !rd(own + kContext, context) || !context) return false;
+        const uintptr_t copy = reinterpret_cast<uintptr_t (*)(uintptr_t, uint32_t, const uint32_t*, size_t)>(g_base + kConstants)(context, slot, words, bytes);
+        reinterpret_cast<void (*)(uintptr_t, uint32_t, uintptr_t)>(g_base + kUse)(context, slot, copy);
+        const uint16_t none = 0;
+        writeRaw(context + kMarks + (slot & 0xFFFF) / 4 * 2, &none, sizeof none);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+std::atomic<int> g_cabinsTold{0};  // 1: went through, -1: did not
+
+void tellCabins(uint32_t slot, const uint32_t (&words)[12]) {
+    uint32_t all[12 + kCabins * 12];
+    static_assert(sizeof(Told) == kCabins * 12 * 4, "");
+    if (g_cabinsTold.load() < 0) return;
+    {
+        std::lock_guard<std::mutex> lock(g_cabinLock);
+        if (!g_haveCabins) return;
+        uint32_t drawn = 2;
+        if (!g_closeHooked || !rd(g_base + kFrameDrawn, drawn) || drawn > 1) {
+            drawn = 0;
+            tell(g_told[0]);
+        }
+        std::memcpy(all + 12, &g_told[drawn], sizeof(Told));
+    }
+    std::memcpy(all, words, sizeof words);
+    all[11] = kCabinsFollow;
+    g_cabinsTold = bindMore(slot, all, sizeof all) ? 1 : -1;
+}
+
 void onBindNear(uintptr_t renderer, uint32_t texture, uint32_t numbers, uint32_t which) {
     g_frames.fetch_add(1);
     Tile t;
@@ -466,6 +565,7 @@ void onBindNear(uintptr_t renderer, uint32_t texture, uint32_t numbers, uint32_t
     put(at, t.texture);
     put(words, to);
     g_bindNear(renderer, texture, numbers, which);
+    tellCabins(numbers, to);
     put(at, hadTexture);
     put(words, had);
 }
@@ -483,6 +583,16 @@ bool hookNear() {
         if (MH_EnableHook(target) == MH_OK) t.nearHooked = true;
         else MH_RemoveHook(target);
     }
+    uint8_t close[18], draws[7];
+    if (t.nearHooked && rd(g_base + kClose, close) && snow_shader::fnv1a(close, sizeof close) == kCloseIs && rd(g_base + kDraws, draws) &&
+        snow_shader::fnv1a(draws, sizeof draws) == kDrawsIs) {
+        target = reinterpret_cast<void*>(g_base + kClose);
+        if (MH_CreateHook(target, reinterpret_cast<void*>(&onCloseFrame), reinterpret_cast<void**>(&g_closeFrame)) == MH_OK) {
+            if (MH_EnableHook(target) == MH_OK) g_closeHooked = true;
+            else MH_RemoveHook(target);
+        }
+    }
+    say("snow: vehicles are looked at %s", g_closeHooked ? "where each frame is closed" : "as they are drawn: the inside may slip a little at speed");
     say("snow: pressed tracks near the camera: %s", t.nearHooked ? "ready" : "the game's function cannot be taken");
     return t.nearHooked;
 }
@@ -835,6 +945,11 @@ void unhook() {
         MH_DisableHook(reinterpret_cast<void*>(g_base + kBindNear));
         MH_RemoveHook(reinterpret_cast<void*>(g_base + kBindNear));
         g_tracks.nearHooked = g_tracks.nearAsked = false;
+        if (g_closeHooked) {
+            MH_DisableHook(reinterpret_cast<void*>(g_base + kClose));
+            MH_RemoveHook(reinterpret_cast<void*>(g_base + kClose));
+            g_closeHooked = false;
+        }
     }
     if (const uintptr_t table = g_table.exchange(0)) {  // only where ours still are
         if (rd(table + 8 * kSlotStream, is) && is == reinterpret_cast<uintptr_t>(&onStream)) putPointer(table + 8 * kSlotStream, reinterpret_cast<uintptr_t>(g_stream.load()));
@@ -850,7 +965,7 @@ const char* init(uintptr_t image, uint32_t build, void (*log)(const char*)) {
     // The numbers no other build has at these places, and the two functions, in code that can run.
     float look[kLookCount], city[4];
     if (!rd(image + kLook, look) || !rd(image + kCityArea, city) || std::memcmp(city, kCity, sizeof city)) return "city_area";
-    for (uintptr_t fn : {kBufLock, kBufUnlock, kTexDescribe, kTexMake, kTexFree, kBindNear}) {
+    for (uintptr_t fn : {kBufLock, kBufUnlock, kTexDescribe, kTexMake, kTexFree, kBindNear, kConstants, kUse}) {
         MEMORY_BASIC_INFORMATION mi{};
         if (!VirtualQuery(reinterpret_cast<const void*>(image + fn), &mi, sizeof mi) ||
             !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return "game_function";
@@ -894,6 +1009,14 @@ void tracks(uint64_t now) {
 }
 
 void print(float ax, float ay, float bx, float by, float half, float z) { g_tracks.close.line(ax, ay, bx, by, half, z); }
+
+void cabins(const std::vector<Cabin>& all) {
+    std::lock_guard<std::mutex> lock(g_cabinLock);
+    g_cabins = all;
+    if (!g_haveCabins) for (Told& t : g_told) tell(t);
+    g_haveCabins = true;
+}
+int cabinsTold() { return g_cabinsTold.load(); }
 
 bool set(bool ground, float falling) {
     if (!g_base) return false;

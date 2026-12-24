@@ -9981,6 +9981,7 @@ std::vector<Entity> entityPool(int type) {
 
 #include "crimesync.h"
 #include "snow_people.h"
+#include "snow_cars.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -10805,6 +10806,7 @@ void tickBody() {
     native_snow::step(now);
     native_snow::tracks(now);
     snowpeople::step(now);
+    snowcars::step(now);
     g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";

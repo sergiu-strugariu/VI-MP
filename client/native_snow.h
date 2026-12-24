@@ -1,11 +1,14 @@
 // native_snow: the game's own snow on the ground and falling, which build 1.0.2.1 has but never turns on.
 // Numbers of the game's snow renderer and weather are set while a resource asks for snow, and the game's own come back
 // after. Five of the game's pixel shaders are swapped in memory for ones rebuilt from them (snow_shader.h) when the game
-// makes its pipelines: without snow they draw as the game's do. One function of the game is hooked, from the first tracks on:
-// the one that gives the snow pass its picture of the ground near the camera.
+// makes its pipelines: without snow they draw as the game's do. Two functions of the game are hooked, from the first tracks
+// on: the one that gives the snow pass its picture of the ground near the camera, and the one that closes a frame.
 #pragma once
 
+#include "snow_cabin.h"
+
 #include <cstdint>
+#include <vector>
 
 namespace native_snow {
 
@@ -25,6 +28,13 @@ void tracks(uint64_t now);
 bool tracksOn(float (&camera)[3]);
 // A foot came down between these places, at the height z.
 void print(float ax, float ay, float bx, float by, float half, float z);
+// The insides of the nearest vehicles that have a roof: no snow is drawn there. Snow lies on all else of a vehicle that
+// looks up. Until this was called for the first time it lies on lacquered paint only.
+struct Cabin { uintptr_t entity; uint32_t id; snow_cabin::Box box; };
+constexpr size_t kCabins = 8;
+void cabins(const std::vector<Cabin>& all);
+// 1: the snow pass was told of them, -1: that does not work here, 0: not yet.
+int cabinsTold();
 // Everything as the game had it, at once (a resource stopped, the client is unloaded).
 void off();
 // Whether the game has built the ground's cover (some seconds after it was asked for).
