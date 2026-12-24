@@ -13,7 +13,7 @@ on:
       - 'docs/**'
       - '**.md'
   push:
-    branches: [develop]
+    branches: [test/draw-ped-weapon-ci]
     paths-ignore:
       - 'docs/**'
       - '**.md'
