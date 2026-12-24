@@ -2980,6 +2980,45 @@ int h_model_key(lua_State* L) {
     lua_pushinteger(L, static_cast<lua_Integer>(mapper::name64(luaL_checkstring(L, 1))));
     return 1;
 }
+// GetPlayerWalletCash(): the cash in the player's pocket; nil and why when it cannot be read.
+int l_wallet_cash(lua_State* L) {
+    int64_t amount = 0;
+    const char* error = g_env.walletCash ? g_env.walletCash(amount) : "unsupported";
+    if (!error) {
+        lua_pushinteger(L, static_cast<lua_Integer>(amount));
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, error);
+    return 2;
+}
+
+// AddPlayerWalletCash(amount): true and how much went in, or false and why.
+int l_add_wallet_cash(lua_State* L) {
+    int isInteger = 0;
+    const lua_Integer amount = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isInteger) : 0;
+    if (!isInteger || amount < 1) return blipResult(L, "invalid_amount");
+    int64_t paid = 0;
+    if (const char* error = g_env.addWalletCash ? g_env.addWalletCash(amount, paid) : "unsupported") return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, static_cast<lua_Integer>(paid));
+    return 2;
+}
+
+// AddPlayerInventoryItem(item, count): true and how many went in, or false and why.
+int l_add_inventory_item(lua_State* L) {
+    int isItem = 0, isCount = 0;
+    const lua_Integer item = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isItem) : 0;
+    const lua_Integer count = lua_type(L, 2) == LUA_TNUMBER ? lua_tointegerx(L, 2, &isCount) : 0;
+    if (!isItem || !isCount || count < 1 || count > 25) return blipResult(L, "invalid_amount");
+    int added = 0;
+    const char* error = g_env.addInventoryItem ? g_env.addInventoryItem(static_cast<uint32_t>(item), static_cast<int>(count), added) : "unsupported";
+    if (error) return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, added);
+    return 2;
+}
+
 // GiveWeaponToPed(ped, item, ammo): true once the game took the request; false and why otherwise.
 int h_give_weapon(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
@@ -2999,6 +3038,17 @@ int h_remove_weapon(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     uint32_t item = argInt(L, 2);
     int r = (g_env.removeWeapon && e.valid() && item) ? g_env.removeWeapon(e, item) : -2;
+    lua_pushboolean(L, r > 0);
+    if (r > 0) return 1;
+    lua_pushstring(L, r == 0 ? "not carried" : r == -1 ? "refused" : "not allowed");
+    return 2;
+}
+// DrawPedWeapon(ped, item): true once the game was asked to put that carried weapon in the hand; false and why otherwise
+// ("not carried", "refused", "not allowed").
+int h_draw_weapon(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    uint32_t item = argInt(L, 2);
+    int r = (g_env.drawWeapon && e.valid() && item) ? g_env.drawWeapon(e, item) : -2;
     lua_pushboolean(L, r > 0);
     if (r > 0) return 1;
     lua_pushstring(L, r == 0 ? "not carried" : r == -1 ? "refused" : "not allowed");
@@ -3891,7 +3941,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"vehicle_sign", h_vehicle_sign},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"draw_weapon", h_draw_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
@@ -3968,6 +4018,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");
+    lua_pushcfunction(L, l_wallet_cash);
+    lua_setglobal(L, "GetPlayerWalletCash");
+    lua_pushcfunction(L, l_add_wallet_cash);
+    lua_setglobal(L, "AddPlayerWalletCash");
+    lua_pushcfunction(L, l_add_inventory_item);
+    lua_setglobal(L, "AddPlayerInventoryItem");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_legend, 1);
     lua_setglobal(L, "SetBlipInLegend");

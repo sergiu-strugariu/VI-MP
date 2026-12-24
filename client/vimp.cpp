@@ -67,6 +67,7 @@
 #include "native_prompts.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
+#include "native_wallet.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -11120,14 +11121,37 @@ void scriptMain() {
         // GiveWeaponToPed: our own ped only, with the function that arms the copies (weaponsync.h).
         env.askPlayerModel = [](uint64_t model) { return askPlayerModel(model); };
         env.playerModelState = []() { return playerModelState(); };
+        env.walletCash = [](int64_t& amount) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            return me.valid() ? native_wallet::cash(&me, amount) : "no_player";
+        };
+        env.addWalletCash = [](int64_t amount, int64_t& paid) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            const char* error = me.valid() ? native_wallet::add(&me, amount, paid) : "no_player";
+            if (!error) logf("wallet: a resource paid %lld in", static_cast<long long>(paid));
+            return error;
+        };
+        env.addInventoryItem = [](uint32_t item, int count, int& added) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            const char* error = me.valid() ? native_wallet::addItem(&me, item, count, added) : "no_player";
+            logf("items: %08X x%d: %s, %d in", item, count, error ? error : "ok", added);
+            return error;
+        };
         env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo) {
             Ped me = PLAYER::PLAYER_PED_ID();
             if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
             if (!wsync::weaponExists(item)) return -1;
             uint64_t inv = wsync::inventoryOf(pedId(me));
-            bool ok = inv && wsync::addWeaponItem(inv, item, ammo);
-            logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
-            return ok ? 1 : 0;
+            const int took = inv ? wsync::giveOwn(inv, item, ammo) : -1;
+            logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo,
+                 took == 0 ? "asked" : took == 1 ? "asked with no ammo" : took == 2 ? "asked with 0 rounds" : inv ? "refused" : "no inventory");
+            return took >= 0 ? 1 : 0;
+        };
+        // DrawPedWeapon: our own ped only, by the inventory item itself (weaponsync.h).
+        env.drawWeapon = [](Entity ped, uint32_t item) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            return wsync::drawOwn(me, item);
         };
         // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
         env.removeWeapon = [](Entity ped, uint32_t item) {
@@ -11372,6 +11396,14 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    if (const char* reason = native_wallet::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("wallet: paying cash in unavailable, check %s", reason);
+    else
+        logf("wallet: paying cash in ready");
+    if (const char* reason = native_wallet::itemsInit())
+        logf("items: adding inventory items unavailable, check %s", reason);
+    else
+        logf("items: adding inventory items ready");
     if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
