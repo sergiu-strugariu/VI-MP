@@ -22,7 +22,7 @@ int g_dressed = 0, g_refused = 0;
 struct Someone {
     snow_tracks::Walker walk;
     uint64_t seen = 0, asked = 0, firstSeen = 0;
-    bool onFoot = false, small = false;
+    bool onFoot = false, animal = false;
     bool settled = false;  // dressed, or not to be
 };
 std::unordered_map<uintptr_t, Someone> g_people;
@@ -104,6 +104,8 @@ uint32_t mix(uint32_t v) {
 
 // Looks at one person: true once there is nothing more to decide.
 bool dress(uintptr_t ptr, const Ped& ped, uint64_t since, uint64_t now) {
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    if ((ped.a == me.a && ped.b == me.b) || vh::invoke<bool>(0x73934974EDACB3CBull, ped)) return true;  // ours, or a player's
     bool copy = false, player = false;
     uint32_t id = sharedId(ptr, ped, copy, player);
     if (player) return true;
@@ -212,7 +214,7 @@ void step(uint64_t now) {
                 one.asked = now + 500 + ptr / 64 % 200;
                 one.onFoot = !vh::invoke<bool>(0xE2DA35F466854298ull, e, FALSE, FALSE, FALSE) && !vh::invoke<bool>(0xB68DFF497791C813ull, e) &&
                              !vh::invoke<bool>(0x53BB98DC221A3EDAull, e);  // in a vehicle, in the air, in water
-                one.small = !vh::invoke<bool>(0x566D8862467FF9E2ull, e);
+                one.animal = !vh::invoke<bool>(0x566D8862467FF9E2ull, e);
             }
             if (look) {
                 looked = true;
@@ -223,7 +225,7 @@ void step(uint64_t now) {
         }
         float print[4];
         if (prints && off < kPrintsNear && one.walk.step(x, y, passed, print) && one.onFoot)
-            native_snow::print(print[0], print[1], print[2], print[3], one.small ? 0.03f : 0.05f);
+            native_snow::print(print[0], print[1], print[2], print[3], one.animal ? 0.03f : 0.05f);
     }
     for (auto it = g_people.begin(); it != g_people.end();) it = now - it->second.seen > 3000 ? g_people.erase(it) : std::next(it);
     if (clothes && now - saidAt > 60000) {
