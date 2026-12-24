@@ -2886,12 +2886,12 @@ int l_get_world_snow(lua_State* L) {
 }
 
 // SetVehicleTyreGrip(vehicle, grip): the grip of its tyres as a part of its own, 0.1 to 1.0 (its own again). True, or false
-// when the vehicle or this ViceHook does not let it. Ours to set only on the vehicle we drive: whoever drives moves it.
+// when its wheels are not to be read. Ours to set only on the vehicle we drive: whoever drives moves it.
 int l_set_vehicle_tyre_grip(lua_State* L) {
     const Entity v = entityOf(lua_tointeger(L, 1));
     const double grip = luaL_checknumber(L, 2);
     luaL_argcheck(L, grip >= 0.1 && grip <= 1.0, 2, "0.1 to 1.0");
-    lua_pushboolean(L, g_env.setTyreGrip && v.valid() && g_env.setTyreGrip(v, static_cast<float>(grip)));
+    lua_pushboolean(L, g_env.setTyreGrip && v.valid() && g_env.setTyreGrip(vmOf(L)->name, v, static_cast<float>(grip)));
     return 1;
 }
 

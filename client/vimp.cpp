@@ -1842,6 +1842,7 @@ uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box sta
 std::atomic<bool> g_keepAlive{true};
 std::string g_snowOwner;  // the resource that has the snow on (SetWorldSnow), and what it asked for
 int g_snowState = 0;
+std::string g_gripOwner;  // the last resource that asked for less grip (SetVehicleTyreGrip)
 std::string g_refused;
 std::string g_connecting;  // what the server's scripts show while they decide about us (CONNECTING)
 std::map<uint16_t, Remote> g_remotes;
@@ -11109,7 +11110,10 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
-        env.setTyreGrip = snowcars::setGrip;
+        env.setTyreGrip = [](const std::string& resource, Entity vehicle, float grip) {
+            g_gripOwner = resource;
+            return snowcars::setGrip(vehicle, grip);
+        };
         env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
             if (!native_snow::set(ground, falling, light)) return false;
             if (resource != g_snowOwner || !(ground || falling > 0)) logf("snow: %s: ground %d, falling %.2f", resource.c_str(), ground, falling);
@@ -11122,6 +11126,7 @@ void scriptMain() {
         env.streetDressed = []() { return snowpeople::g_dressed; };
         env.snowResourceStopped = [](const std::string& resource) {
             snowpeople::resourceStopped(resource);
+            if (resource == g_gripOwner) snowcars::gripsBack();
             if (g_snowOwner.empty() || resource != g_snowOwner) return;
             g_snowOwner.clear();
             g_snowState = 0;
@@ -11517,7 +11522,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
-        if (!reserved) native_snow::off(), native_snow::unhook();
+        if (!reserved) snowcars::gripsBack(), native_snow::off(), native_snow::unhook();
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's

@@ -172,31 +172,49 @@ void clouds(uint64_t now) {
 
 // ---- grip
 
-// ViceHook's own way to a vehicle's wheels, when it has one: it holds the grip and gives the vehicle its own back.
-using HandlingSet = BOOL (*)(Vehicle, uint32_t, float);
-using HandlingGet = BOOL (*)(Vehicle, uint32_t, float*);
-constexpr uint32_t kGrip = 0x6FAD1258u;  // VH_HANDLING_GRIP
-struct Grip { Vehicle v; float own; };
+// A vehicle whose tyres hold less: what each wheel had, and what it is to have. Written again each frame, as the game may put
+// its own back; given back when nobody asks for less any more.
+struct Grip { uintptr_t entity; uint32_t id; float part; int count; float own[16]; };
 std::vector<Grip> g_grips;
 
+bool applyGrip(Grip& g, float part) {
+    float* at[16];
+    if (native_snow::grips(g.entity, g.id, at) != g.count) return false;
+    for (int i = 0; i < g.count; ++i) *at[i] = g.own[i] * part;
+    return true;
+}
+
 bool setGrip(Entity v, float part) {
-    static const HMODULE hook = GetModuleHandleA("vicehook.dll");
-    static const auto set = hook ? reinterpret_cast<HandlingSet>(reinterpret_cast<void*>(GetProcAddress(hook, "vehicleHandlingSet"))) : nullptr;
-    static const auto get = hook ? reinterpret_cast<HandlingGet>(reinterpret_cast<void*>(GetProcAddress(hook, "vehicleHandlingGet"))) : nullptr;
-    if (!set || !get) return false;
-    auto it = std::find_if(g_grips.begin(), g_grips.end(), [&](const Grip& g) { return g.v.a == v.a && g.v.b == v.b; });
+    const uintptr_t entity = resolveEntity(&v);
+    uint32_t id = 0;
+    if (!entity || !readU32(entity + 0x9C, id)) return false;
+    auto it = std::find_if(g_grips.begin(), g_grips.end(), [&](const Grip& g) { return g.entity == entity && g.id == id; });
     if (it == g_grips.end()) {
         if (part >= 1.f) return true;
-        float own = 0;
-        if (!get(v, kGrip, &own) || !(own > 0.05f && own < 10.f)) return false;
-        if (g_grips.size() > 32) g_grips.erase(g_grips.begin());
-        g_grips.push_back({v, own});
+        Grip g{entity, id, part, 0, {}};
+        float* at[16];
+        g.count = native_snow::grips(entity, id, at);
+        if (!g.count) {
+            static bool told = false;
+            if (!told) logf("tyre grip: the wheels are not to be read");
+            told = true;
+            return false;
+        }
+        for (int i = 0; i < g.count; ++i) g.own[i] = *at[i];
+        logf("tyre grip: %.2f of its own %.2f on %d wheels", part, g.own[0], g.count);
+        g_grips.push_back(g);
         it = g_grips.end() - 1;
-        logf("tyre grip: %.2f of its own %.2f", part, own);
     }
-    const bool ok = set(v, kGrip, it->own * part) != FALSE;
-    if (part >= 1.f) g_grips.erase(it);
+    it->part = part;
+    const bool ok = applyGrip(*it, part);
+    if (part >= 1.f || !ok) g_grips.erase(it);
     return ok;
+}
+
+// Every vehicle its own back.
+void gripsBack() {
+    for (Grip& g : g_grips) applyGrip(g, 1.f);
+    g_grips.clear();
 }
 
 // ----
@@ -207,6 +225,10 @@ void step(uint64_t now) {
     float camera[3];
     const bool on = native_snow::tracksOn(camera) && native_snow::carsCovered();
     clouds(now);
+    for (size_t i = 0; i < g_grips.size();) {
+        if (applyGrip(g_grips[i], g_grips[i].part)) ++i;
+        else g_grips.erase(g_grips.begin() + static_cast<ptrdiff_t>(i));  // the vehicle or a wheel is gone
+    }
     if (!on || now - lookAt < 100) return;
     lookAt = now;
     struct Car { uintptr_t ptr, record; uint32_t id; float off; snow_cabin::Box box; };
