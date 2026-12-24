@@ -1,5 +1,5 @@
-// The pictures of the tracks in the snow (snow_tracks.h) and the insides of vehicles (snow_cabin.h): no game, no Windows.
-#include "snow_cabin.h"
+// The pictures of the tracks in the snow (snow_tracks.h), the insides of vehicles (snow_cabin.h) and the snow on them (snow_coats.h): no game, no Windows.
+#include "snow_coats.h"
 #include "snow_tracks.h"
 
 #include <cstdio>
@@ -102,44 +102,150 @@ static void pressed() {
 }
 
 // A vehicle 4.6 m long from its back to its front, as high as this at each part of a metre.
-template <class High> static bool cabin(High high, snow_cabin::Box& c) {
-    const snow_cabin::Box b{{-0.9f, -2.3f, -0.6f}, {0.9f, 2.3f, 0.9f}};
+static const snow_cabin::Box kCar{{-0.9f, -2.3f, -0.6f}, {0.9f, 2.3f, 0.9f}};
+template <class High> static bool cabin(High high, snow_cabin::Cabin& c) {
     float top[snow_cabin::kProbes];
-    for (int i = 0; i < snow_cabin::kProbes; ++i) top[i] = high(snow_cabin::along(b, i));
-    return snow_cabin::cabinOf(b, top, c);
+    for (int i = 0; i < snow_cabin::kProbes; ++i) top[i] = high(snow_cabin::along(kCar, i));
+    return snow_cabin::cabinOf(kCar, top, c);
 }
 
 static void cabins() {
     using namespace snow_cabin;
-    Box c;
-    // A saloon: trunk to -1.5, rear window to -0.9, roof to 0.4, windscreen to 1.0, hood.
+    Cabin c;
+    const auto in = [&](float x, float y, float z) {
+        bool is = x > c.lo && x < c.hi;
+        for (const auto& p : c.plane) is &= p.along * y + p.up * z + p.off <= 0;
+        return is;
+    };
     const auto ramp = [](float y, float a, float b, float from, float to) { return from + (to - from) * std::clamp((y - a) / (b - a), 0.f, 1.f); };
-    const auto saloon = [&](float y) { return y < 0 ? ramp(y, -1.5f, -0.9f, 0.4f, 0.8f) : ramp(y, 0.4f, 1.f, 0.8f, 0.35f); };
-    CHECK(cabin(saloon, c) && std::fabs(c.lo[1] + 1.5f) < 0.25f && std::fabs(c.hi[1] - 1.f) < 0.25f && std::fabs(c.hi[2] - 0.64f) < 0.02f);
-    // A van and a hatchback: up to the very end where that is as high as the roof.
-    CHECK(cabin([](float) { return 0.85f; }, c) && c.lo[1] < -2.2f && c.hi[1] > 2.2f);
-    CHECK(cabin([&](float y) { return ramp(y, 0.4f, 1.f, 0.8f, 0.35f); }, c) && c.lo[1] < -2.2f && std::fabs(c.hi[1] - 1.f) < 0.25f);
-    // A pickup: the bed behind the cab is outside.
-    CHECK(cabin([&](float y) { return y < -0.6f ? 0.f : ramp(y, 0.4f, 1.f, 0.8f, 0.35f); }, c) && std::fabs(c.lo[1] + 0.6f) < 0.25f);
-    // Open: only the frame of the windscreen is up there; a bike; nothing was hit.
+    // A saloon: trunk to -1.5, rear window to -0.9, roof to 0.3, windscreen to 1.0, a hood that falls to the front.
+    const auto saloon = [&](float y) { return y < 0 ? ramp(y, -1.5f, -0.9f, 0.35f, 0.8f) : y < 1 ? ramp(y, 0.3f, 1.f, 0.8f, 0.4f) : ramp(y, 1.f, 2.3f, 0.4f, 0.25f); };
+    const auto outside = [&](auto high) {  // nothing of what the sky sees is inside
+        for (int i = 0; i < 200; ++i) {
+            const float y = -2.29f + i * 0.023f;
+            if (in(0, y, high(y) - 0.01f)) return false;
+        }
+        return true;
+    };
+    CHECK(cabin(saloon, c) && outside(saloon));
+    CHECK(in(0, 0.75f, 0.33f) && in(0.4f, 0, 0) && in(-0.4f, -0.8f, 0.1f) && in(0, -1.2f, 0.3f) && in(0, 0.5f, -0.4f));  // dash, seats, shelf, floor
+    CHECK(!in(0, 1.2f, 0.3f) && !in(0, 2.2f, 0.f) && !in(0, -1.9f, 0.3f) && !in(0.89f, 0, 0));
+    // The same with a hole in the roof, and with a rack on it: still closed, and the same.
+    const auto open = [&](float y) { return y > -0.5f && y < 0.2f ? 0.05f : saloon(y); };
+    CHECK(cabin(open, c) && in(0, 0.75f, 0.33f) && in(0.4f, 0, 0) && in(0, -1.2f, 0.25f) && outside(saloon));
+    const auto rack = [&](float y) { return std::fabs(y + 0.6f) < 0.06f || std::fabs(y - 0.1f) < 0.06f ? 0.95f : saloon(y); };
+    CHECK(cabin(rack, c) && in(0, 0.75f, 0.33f) && outside(saloon));
+    // Glass the probes go through: the dash and the shelf are seen, and still inside.
+    const auto glass = [&](float y) { return y > 0.3f && y < 1.f ? 0.3f : y < -0.9f && y > -1.5f ? 0.25f : saloon(y); };
+    CHECK(cabin(glass, c) && in(0, 0.7f, 0.29f) && in(0, -1.05f, 0.24f) && !in(0, 1.3f, 0.35f) && !in(0, -1.8f, 0.34f));
+    // A van, up to its ends; a pickup: the bed behind the cab is outside.
+    CHECK(cabin([](float) { return 0.85f; }, c) && in(0, 2.0f, 0.2f) && in(0, -2.0f, 0.5f) && !in(0, 0, 0.84f));
+    CHECK(cabin([&](float y) { return y < -0.6f ? -0.1f : saloon(y); }, c) && in(0, -0.4f, 0) && !in(0, -1.f, -0.11f) && in(0, 0.75f, 0.33f));
+    // As most are, by the box: seats and dash inside, hood and trunk not.
+    c = usual(kCar);
+    CHECK(in(0, 0, 0.2f) && in(0, 0.7f, 0.3f) && !in(0, 1.6f, 0.3f) && !in(0, -2.f, 0.3f) && !in(0, 0, 0.85f));
+    // No roof to be seen: only the frame of the windscreen is up there; nothing was hit; a bike.
     CHECK(!cabin([](float y) { return y > 0.5f && y < 0.9f ? 0.7f : y > 0.9f ? 0.3f : 0.1f; }, c));
     CHECK(!cabin([](float) { return kNothing; }, c));
     float top[kProbes];
     std::fill(top, top + kProbes, 0.8f);
     CHECK(!cabinOf(Box{{-0.4f, -1.f, -0.5f}, {0.4f, 1.f, 0.9f}}, top, c));
-    // Its rows, for one that stands turned and leans far from the middle of the map.
-    c = Box{{-0.8f, -1.5f, -1.f}, {0.8f, 1.f, 0.6f}};
+    // What the pass is told, for one that stands turned and leans far from the middle of the map, says the same.
+    CHECK(cabin(saloon, c));
     const float a = 0.7f, l = 0.2f, ca = std::cos(a), sa = std::sin(a), cl = std::cos(l), sl = std::sin(l);
     const float right[3] = {ca, sa, 0}, ahead[3] = {-sa * cl, ca * cl, sl}, up[3] = {sa * sl, -ca * sl, cl}, at[3] = {-2850, -6338, 3};
-    float r[12];
+    float r[16];
     rows(c, right, ahead, up, at, r);
-    const auto inside = [&](float x, float y, float z) {
-        float most = 0;
-        const float p[3] = {at[0] + right[0] * x + ahead[0] * y + up[0] * z, at[1] + right[1] * x + ahead[1] * y + up[1] * z, at[2] + right[2] * x + ahead[2] * y + up[2] * z};
-        for (int i = 0; i < 3; ++i) most = std::max(most, std::fabs(r[i * 4] * p[0] + r[i * 4 + 1] * p[1] + r[i * 4 + 2] * p[2] + r[i * 4 + 3]));
-        return most <= 1.f;
+    int inside = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const float x = (i % 20 - 9.5f) * 0.11f, y = (i / 20 % 20 - 9.5f) * 0.24f, z = (i / 400 - 4.5f) * 0.18f;
+        float v[4];
+        for (int n = 0; n < 4; ++n) {
+            v[n] = r[n * 4 + 3];
+            for (int k = 0; k < 3; ++k) v[n] += r[n * 4 + k] * (at[k] + right[k] * x + ahead[k] * y + up[k] * z);
+        }
+        const float most = std::max({std::fabs(v[0]), v[1], v[2], v[3]});
+        if (std::fabs(most - 1) < 0.01f) continue;
+        CHECK((most <= 1) == in(x, y, z));
+        inside += most <= 1;
+    }
+    CHECK(inside > 500);
+}
+
+static float unword(uint16_t w, float lo, float hi) { return lo + w * (hi - lo) / 65535.f; }
+
+static void coats() {
+    using namespace snow_coats;
+    Coats all;
+    const float camera[3] = {0, 0, 5};
+    uint64_t now = 1000;
+    const auto go = [&](float speed, float seconds, bool snowing) {
+        for (int i = 0; i < seconds * 50; ++i) {
+            now += 20;
+            for (Coat& c : all.all) {
+                Pose p = c.is;
+                if (c.begun) p.y += speed * 0.02f;
+                c.look(p, now);
+            }
+            all.step(0.02f, snowing, camera, now);
+        }
     };
-    CHECK(inside(0.78f, 0.98f, 0.58f) && inside(-0.78f, -1.48f, -0.9f) && !inside(0, 0, 0.62f) && !inside(0, 1.02f, 0) && !inside(-0.82f, 0, 0) && !inside(0, -1.52f, 0));
+    all.all.emplace_back();
+    Coat* c = &all.all.back();
+    c->entity = 7, c->id = 0x123, c->box = kCar;
+    c->is = Pose{0, 0, kPi / 2, 0, 0, 1};
+    // One that stands has all of its snow and no record; one that drives loses it, at 50 km/h in about a minute.
+    go(0, 5, true);
+    CHECK(!c->own() && all.shown.empty() && c->left == 1);
+    go(4, 5, true);
+    CHECK(c->own() && all.shown.size() == 1 && c->left == 1 && c->keeps == 1);
+    go(14, 20, true);
+    CHECK(c->left > 0.5f && c->left < 0.7f);
+    go(14, 40, true);
+    CHECK(c->left < 0.01f && c->fresh == 0);
+    // It gathers again where it stands, all of it in four minutes, and then it is as all others.
+    go(0, 120, true);
+    CHECK(c->left > 0.45f && c->left < 0.55f && c->own());
+    go(0, 130, false);
+    CHECK(c->left < 0.55f);
+    go(0, 400, true);
+    CHECK(c->left == 1 && c->gone == 0);
+    // Seen on its way the first time: less.
+    now += 5000;
+    all.all.clear();
+    all.all.emplace_back();
+    c = &all.all.back();
+    c->entity = 8, c->id = 0x456, c->box = kCar;
+    c->is = Pose{10, -20, kPi / 2, 0.1f, -0.05f, 1};
+    go(12, 0.5f, true);
+    CHECK(c->left < 0.3f && c->ground == 0);
+    // The picture: its number under it, and its record in the first rows, in one that has a wheel's track there.
+    auto own = std::make_unique<Near>();
+    own->around(0, 0);
+    own->line(10, c->is.y - 6, 10, c->is.y + 6, 0.13f, 0);
+    std::vector<uint16_t> points = own->points();
+    all.put(points, own->x, own->y);
+    const auto at = [&](float x, float y) { return points[size_t((own->y + kSpan - y) / kStep) * kSide + size_t((x - own->x) / kStep)]; };
+    CHECK((at(10.6f, c->is.y) & 31) == 0 && (at(9.3f, c->is.y + 2) & 31) == 0 && at(10.6f, c->is.y + 12) == kAllSnow && at(13.f, c->is.y) == kAllSnow);
+    int first = 0;
+    for (int v = 4; v < kSide; v += 4)
+        for (int u = 0; u < kSide; u += 4) first += (points[size_t(v) * kSide + u] >> 11) < 31 && (points[size_t(v) * kSide + u] & 31) == 16;
+    CHECK(first > 10);  // pressed snow under it: its number and 16 more
+    const auto word = [&](int n) { return points[n / 2 * 4 + n % 2]; };
+    CHECK(std::fabs(own->x + unword(word(7), 0, kSpan) - 10) < 0.01f && std::fabs(own->y + kSpan - unword(word(8), 0, kSpan) - c->is.y) < 0.01f);
+    CHECK(std::fabs(unword(word(2), 0, 1) - c->gone) < 1e-3f && std::fabs(unword(word(3), -1, 1)) < 1e-3f && std::fabs(unword(word(4), -1, 1) - 1) < 1e-3f);
+    CHECK(std::fabs(unword(word(5), -1, 1) - 0.1f) < 1e-3f && std::fabs(unword(word(10), -80, 80) - 12) < 0.3f && std::fabs(unword(word(15), -200, 1100) - 1) < 0.02f);
+    // How it stands, there and back: what the frame is told turns a place on it to where that place was.
+    const float right[3] = {0.96f, 0.28f, 0}, ahead[3] = {-0.28f, 0.96f, 0}, where[3] = {5, 6, 7};
+    const Pose p = poseOf(kCar, right, ahead, where);
+    const Axes a = axesOf(p);
+    for (int i = 0; i < 3; ++i) CHECK(std::fabs(a.right[i] - right[i]) < 1e-4f && std::fabs(a.ahead[i] - ahead[i]) < 1e-4f);
+    float s[16];
+    Pose laid{100, 200, kPi / 2, 0, 0, 3};
+    says(p, laid, 0.5f, s);
+    const float on[3] = {ahead[0] * 2 + right[0], ahead[1] * 2 + right[1], 0};  // 2 m ahead of its middle, 1 m to the right
+    CHECK(std::fabs(s[0] * on[0] + s[1] * on[1] + s[2] * on[2] + s[3] - 101) < 1e-3f && std::fabs(s[4] * on[0] + s[5] * on[1] + s[6] * on[2] + s[7] - 202) < 1e-3f);
+    CHECK(s[8] == p.x && s[9] == p.y && s[10] == p.z && s[11] == 0.5f && s[13] != 0);
 }
 
 int main() {
@@ -183,6 +289,7 @@ int main() {
     s.line(1e30f, 0, 1, 1, 0.1f, 0);
     pressed();
     cabins();
+    coats();
     // Somebody walks: prints in turns to the left and the right, and none when he stands, is put elsewhere or rides.
     Walker w;
     float p[4];

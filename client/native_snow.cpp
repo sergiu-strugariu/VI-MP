@@ -6,6 +6,7 @@
 // game's script thread, tracks that only press the snow (snow_tracks.h), the same snow on all vehicles, and one box of
 // flakes that fits the game's own list of particles.
 #include "native_snow.h"
+#include "snow_coats.h"
 #include "snow_shader.h"
 #include "snow_tracks.h"
 
@@ -13,6 +14,7 @@
 #include <intrin.h>
 #include <MinHook.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -72,7 +74,6 @@ constexpr size_t kComes = 0x00, kDoes = 0xE4, kLeaves = 0xFC;  // in the shaders
 constexpr size_t kCopyDepth = 0x40, kCopyColour = 0x98, kDepth = 0x128, kRates = 0x98, kSpeeds = 0x60, kKeySize = 0x20, kKeyValue = 0x10;
 constexpr uintptr_t kCamera = 0x2E0;  // 3 floats, in the renderer
 constexpr uintptr_t kNearTex = 0x160, kNearWords = 0x168, kNearSet = 0x1F8;  // in the renderer: the near tiles' texture, their numbers (3 x 12), which of them
-constexpr uint32_t kCabinsFollow = 0x100;     // and in the twelfth: the insides of vehicles follow
 constexpr uint32_t kOurPictures = 0x534E4F57;  // what our snow pass looks for in the ninth of these numbers
 constexpr float kNowhere[4] = {1.0e9f, 1.0e9f, 4608.f, 4096.f}, kCity[4] = {-3584.f, -4096.f, 4608.f, 4096.f}, kNoGrass[2] = {1.0e6f, 1.0e6f + 1.0e6f / 104.5f};
 // kNoGrass also tells the far fields' shader that snow lies, and that plants up to 4.5 m are white (100 + 4.5).
@@ -85,6 +86,7 @@ uintptr_t g_base = 0;
 void (*g_log)(const char*) = nullptr;
 bool g_wantGround = false;
 float g_wantFalling = 0;
+float g_light = 0.76f;   // how bright the snow is by day, of the game's own
 float g_onCars = 0;  // how much snow lies on vehicles, 0 to 1
 uint64_t g_carsAt = 0;
 uint64_t g_next = 0;
@@ -202,10 +204,17 @@ void look(bool on) {
     if (!at) return;
     float to[kLookCount];
     std::memcpy(to, on ? ours[g_nearLies.load()] : own, sizeof to);
-    // A number the game's shaders never read: ours reads there how much snow is on vehicles.
+    // Two numbers the game's shaders never read. Ours has here how bright the snow is: the game's is all but white, and
+    // by day nothing is seen on it. By night it stays as it is.
+    float sun[3];
+    if (on && rd(g_base + kSun, sun) && std::fabs(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2] - 1.f) < 0.01f) {
+        const float day = sun[2] < 0.f ? 0.f : sun[2] > 0.25f ? 1.f : sun[2] / 0.25f;
+        to[20] = std::round((1.f - (1.f - g_light) * day) * 64.f) / 64.f;
+    }
+    // And ours reads there how much snow is on vehicles.
     if (on && carsCovered() && g_onCars > 0.f) to[21] = kCarsNone + (kCarsAll - kCarsNone) * std::round(g_onCars * 32.f) / 32.f;
     auto known = [](const float (&a)[kLookCount], const float (&b)[kLookCount]) {
-        return !std::memcmp(a, b, 21 * sizeof(float)) && !std::memcmp(a + 22, b + 22, 4 * sizeof(float));
+        return !std::memcmp(a, b, 20 * sizeof(float)) && !std::memcmp(a + 22, b + 22, 4 * sizeof(float));
     };
     // Only over the one or the other of these.
     if (rd(at, is) && std::memcmp(is, to, sizeof is) && (known(is, own) || known(is, ours[0]) || known(is, ours[1])))
@@ -422,7 +431,14 @@ void fallingOn() {
 
 // ---- tracks
 
+using Clock = std::chrono::steady_clock;
 struct Tracks {
+    snow_coats::Coats coats;
+    std::vector<Vehicle> vehicles;
+    std::vector<uint16_t> points;  // the near picture with the vehicles in it, and the other one
+    std::vector<uint64_t> blocks;
+    Clock::time_point looked{};
+    uint64_t steppedAt = 0;
     snow_tracks::Sheet sheet;
     uintptr_t texture = 0;  // the one that lies on the ground now
     struct Old { uintptr_t texture; uint64_t at; uint32_t frame; };
@@ -446,48 +462,60 @@ struct Tracks {
 bool tracksLie() { return g_tracks.texture != 0; }
 
 // What the snow pass is given for its near tiles. The thread that records the pass reads it.
-struct Tile { uintptr_t texture = 0, renderer = 0; float x = 0, north = 0; } g_tile;
+struct Tile { uintptr_t texture = 0, renderer = 0; float x = 0, north = 0; Clock::time_point when{}; } g_tile;
 std::mutex g_tileLock;
 std::atomic<uint32_t> g_frames{0};  // the pass asks once a frame
 using BindNear = void (*)(uintptr_t, uint32_t, uint32_t, uint32_t);
 BindNear g_bindNear = nullptr;
 
 // Our picture stands in the renderer only for this one call.
-// The insides of the nearest vehicles with a roof, for the snow pass. A frame shows its vehicles as they are when it is
+// What the snow pass is told of the nearest vehicles: how four that have lost snow stand (snow_coats.h), then 40 numbers
+// for a kind of vehicle we have none of, then the insides of eight. A frame shows its vehicles as they are when it is
 // closed, and is drawn while the next one is made: so they are looked at there, for each of the two numbers frames have.
-struct Told { float rows[kCabins][12]; };
-std::mutex g_cabinLock;
+struct Told { float riders[snow_coats::kSent][16], none[40], rows[kCabins][16]; };
+std::mutex g_toldLock;
 std::vector<Cabin> g_cabins;
+snow_coats::Rider g_riders[snow_coats::kSent];
 Told g_told[2];
 bool g_haveCabins = false, g_closeHooked = false;
 using CloseFrame = void (*)();
 CloseFrame g_closeFrame = nullptr;
 
+struct Stands { float right[3], ahead[3], up[3], at[3]; };
+bool standsOf(uintptr_t entity, uint32_t id, Stands& s) {
+    uint32_t is = 0, cell = 0;
+    float m[4][4];
+    if (!rd(entity + 0x9C, is) || is != id || !rd(entity + 0x40, m)) return false;
+    std::memcpy(&cell, &m[3][3], 4);
+    std::memcpy(s.right, m[0], 12);
+    std::memcpy(s.ahead, m[1], 12);
+    std::memcpy(s.up, m[2], 12);
+    s.at[0] = m[3][0] + static_cast<int16_t>(cell & 0xFFFF) * 32.f;
+    s.at[1] = m[3][1] + static_cast<int16_t>(cell >> 16) * 32.f;
+    s.at[2] = m[3][2];
+    for (int i = 0; i < 3; ++i)
+        for (float f : {s.right[i], s.ahead[i], s.up[i], s.at[i]}) if (!std::isfinite(f) || std::fabs(f) > 1.0e5f) return false;
+    return true;
+}
+
 void tell(Told& to) {
+    std::memset(&to, 0, sizeof to);
+    to.none[16 + 3] = to.none[28 + 3] = 2.f;  // nothing is in there
+    Stands s;
+    for (int n = 0; n < snow_coats::kSent; ++n) {
+        const snow_coats::Rider& r = g_riders[n];
+        if (r.entity && standsOf(r.entity, r.id, s)) snow_coats::says(snow_coats::poseOf(r.box, s.right, s.ahead, s.at), r.laid, r.keeps, to.riders[n]);
+    }
     for (size_t n = 0; n < kCabins; ++n) {
-        float (&row)[12] = to.rows[n];
-        std::memset(row, 0, sizeof row);
-        row[3] = 2.f;  // nothing is in there
-        if (n >= g_cabins.size()) continue;
-        const Cabin& c = g_cabins[n];
-        uint32_t id = 0, cell = 0;
-        float m[4][4];
-        if (!rd(c.entity + 0x9C, id) || id != c.id || !rd(c.entity + 0x40, m)) continue;
-        std::memcpy(&cell, &m[3][3], 4);
-        const float at[3] = {m[3][0] + static_cast<int16_t>(cell & 0xFFFF) * 32.f, m[3][1] + static_cast<int16_t>(cell >> 16) * 32.f, m[3][2]};
-        const float right[3] = {m[0][0], m[0][1], m[0][2]}, ahead[3] = {m[1][0], m[1][1], m[1][2]}, up[3] = {m[2][0], m[2][1], m[2][2]};
-        float is[12];
-        snow_cabin::rows(c.box, right, ahead, up, at, is);
-        bool good = true;
-        for (float v : is) good &= std::isfinite(v);
-        if (good) std::memcpy(row, is, sizeof is);
+        to.rows[n][3] = 2.f;
+        if (n < g_cabins.size() && standsOf(g_cabins[n].entity, g_cabins[n].id, s)) snow_cabin::rows(g_cabins[n].cabin, s.right, s.ahead, s.up, s.at, to.rows[n]);
     }
 }
 
 void onCloseFrame() {
     uint32_t made = 0;
     if (rd(g_base + kFrameMade, made) && made < 2) {
-        std::lock_guard<std::mutex> lock(g_cabinLock);
+        std::lock_guard<std::mutex> lock(g_toldLock);
         tell(g_told[made]);
     }
     g_closeFrame();
@@ -523,12 +551,12 @@ bool bindMore(uint32_t slot, const uint32_t* words, size_t bytes) {
 }
 std::atomic<int> g_cabinsTold{0};  // 1: went through, -1: did not
 
-void tellCabins(uint32_t slot, const uint32_t (&words)[12]) {
-    uint32_t all[12 + kCabins * 12];
-    static_assert(sizeof(Told) == kCabins * 12 * 4, "");
+void tellVehicles(uint32_t slot, const uint32_t (&words)[12]) {
+    uint32_t all[12 + sizeof(Told) / 4];
+    static_assert(sizeof(Told) == 0x3D0 - 0x30, "the snow pass looks for the insides at 0x1D0");
     if (g_cabinsTold.load() < 0) return;
     {
-        std::lock_guard<std::mutex> lock(g_cabinLock);
+        std::lock_guard<std::mutex> lock(g_toldLock);
         if (!g_haveCabins) return;
         uint32_t drawn = 2;
         if (!g_closeHooked || !rd(g_base + kFrameDrawn, drawn) || drawn > 1) {
@@ -538,7 +566,7 @@ void tellCabins(uint32_t slot, const uint32_t (&words)[12]) {
         std::memcpy(all + 12, &g_told[drawn], sizeof(Told));
     }
     std::memcpy(all, words, sizeof words);
-    all[11] = kCabinsFollow;
+    all[11] |= 1u << 31;  // something follows
     g_cabinsTold = bindMore(slot, all, sizeof all) ? 1 : -1;
 }
 
@@ -561,11 +589,14 @@ void onBindNear(uintptr_t renderer, uint32_t texture, uint32_t numbers, uint32_t
     to[7] = static_cast<uint32_t>(snow_tracks::kSpan) << 16 | snow_tracks::kSide;
     to[8] = kOurPictures;
     std::memcpy(to + 9, corner, sizeof corner);
+    // How long ago the vehicles were where the picture says.
+    const float ago = std::fmin(std::fmax(std::chrono::duration<float>(Clock::now() - t.when).count(), 0.f), 0.2f);
+    std::memcpy(to + 11, &ago, 4);
     if (!rd(at, hadTexture) || !rd(words, had)) return g_bindNear(renderer, texture, numbers, which);
     put(at, t.texture);
     put(words, to);
     g_bindNear(renderer, texture, numbers, which);
-    tellCabins(numbers, to);
+    tellVehicles(numbers, to);
     put(at, hadTexture);
     put(words, had);
 }
@@ -640,6 +671,9 @@ void tracksOff() {
     t.wheels.clear();
     t.rolls.clear();
     t.sets.clear();
+    t.coats = snow_coats::Coats{};
+    std::lock_guard<std::mutex> lock(g_toldLock);
+    for (auto& r : g_riders) r = snow_coats::Rider{};
 }
 
 // Not before some more frames were drawn: one may be held up. After 5 s none is on its way.
@@ -732,14 +766,45 @@ void followWheels(uint64_t now, const float (&camera)[3]) {
     for (auto r = t.rolls.begin(); r != t.rolls.end();) r = now - r->second.second > 60000 ? t.rolls.erase(r) : std::next(r);
 }
 
+// How the vehicles stand now, and what the drive took of their snow.
+void lookAtVehicles(uint64_t now, const float (&camera)[3]) {
+    Tracks& t = g_tracks;
+    t.looked = Clock::now();
+    for (const Vehicle& v : t.vehicles) {
+        Stands s;
+        if (!standsOf(v.entity, v.id, s)) continue;
+        snow_coats::Coat* c = t.coats.find(v.entity, v.id);
+        if (!c) {
+            t.coats.all.emplace_back();
+            c = &t.coats.all.back();
+            c->entity = v.entity, c->id = v.id, c->box = v.box;
+        }
+        c->look(snow_coats::poseOf(v.box, s.right, s.ahead, s.at), now);
+    }
+    const float passed = t.steppedAt && now - t.steppedAt < 1000 ? (now - t.steppedAt) / 1000.f : 0.f;
+    t.steppedAt = now;
+    t.coats.step(passed, g_wantFalling > 0.f, camera, now);
+    for (const snow_coats::Coat* c : t.coats.shown) {
+        const float off = std::hypot(c->is.x - camera[0], c->is.y - camera[1]);
+        if (c->fast() > 0.1f && off < snow_tracks::kNearEnd + 5) t.close.dirty = true, t.movedAt = now;
+        if (off > snow_tracks::kNearFull && off < 62) t.sheet.dirty = true;
+    }
+    if (!t.coats.shown.empty() && now - t.nearMade > 1000) t.close.dirty = true;
+}
+
 // The picture for near the camera: often while something rolls there, so that a track ends under its wheel.
 void layNear(uint64_t now) {
     Tracks& t = g_tracks;
     if (t.close.empty() || !t.close.dirty || t.nearFailed >= 10 || t.oldNear.size() > 48 || !hookNear()) return;
     if (now - t.nearMade < (now - t.movedAt < 200 ? 30u : 100u)) return;
     t.nearMade = now;
-    const auto& points = t.close.points();
-    const uintptr_t texture = makeTexture(points.data(), points.size() * sizeof points[0], snow_tracks::kSide, true);
+    const std::vector<uint16_t>* points = &t.close.points();
+    if (!t.coats.shown.empty()) {
+        t.points = *points;
+        t.coats.put(t.points, t.close.x, t.close.y);
+        points = &t.points;
+    }
+    const uintptr_t texture = makeTexture(points->data(), points->size() * sizeof(uint16_t), snow_tracks::kSide, true);
     if (!texture) {
         if (++t.nearFailed == 10) {
             nearOff();
@@ -752,7 +817,16 @@ void layNear(uint64_t now) {
     t.close.dirty = false;
     {
         std::lock_guard<std::mutex> lock(g_tileLock);
-        g_tile = Tile{texture, g_ground.renderer, t.close.x, t.close.y + snow_tracks::kSpan};
+        g_tile = Tile{texture, g_ground.renderer, t.close.x, t.close.y + snow_tracks::kSpan, t.looked};
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_toldLock);
+        for (size_t n = 0; n < snow_coats::kSent; ++n) {
+            g_riders[n] = snow_coats::Rider{};
+            if (n >= t.coats.shown.size()) continue;
+            const snow_coats::Coat& c = *t.coats.shown[n];
+            g_riders[n] = {c.entity, c.id, c.box, c.then, c.keeps};
+        }
     }
     if (t.nearTexture) t.oldNear.push_back({t.nearTexture, now, g_frames.load()});
     else say("snow: pressed tracks lie near the camera");
@@ -764,8 +838,19 @@ void layTracks(uint64_t now) {
     Tracks& t = g_tracks;
     if (!t.sheet.dirty || now - t.made < 250 || t.old.size() > 24 || t.failed >= 10) return;
     t.made = now;
-    const auto& blocks = t.sheet.packed();
-    const uintptr_t texture = makeTexture(blocks.data(), blocks.size() * sizeof blocks[0], snow_tracks::kSide, false);
+    const std::vector<uint64_t>* blocks = &t.sheet.packed();
+    if (!t.coats.shown.empty()) {
+        // Farther off the blue says how much snow is left on a vehicle: 31 all of it, 24 none.
+        t.blocks = *blocks;
+        for (const snow_coats::Coat* c : t.coats.shown) {
+            const uint64_t blue = 24 + static_cast<uint64_t>(std::lround(c->left * 6));
+            snow_coats::Coats::blocks(*c, t.sheet.x, t.sheet.y, 0, 0.25f, 0, [&](size_t i) {
+                if ((t.blocks[i] & 31) > blue) t.blocks[i] = (t.blocks[i] & ~(31ull | 31ull << 16)) | blue | blue << 16;
+            });
+        }
+        blocks = &t.blocks;
+    }
+    const uintptr_t texture = makeTexture(blocks->data(), blocks->size() * sizeof(uint64_t), snow_tracks::kSide, false);
     if (!texture) {
         if (++t.failed == 10) say("snow: no tracks: the game makes no texture for them");
         return;
@@ -1004,6 +1089,7 @@ void tracks(uint64_t now) {
         t.sheet.fill(1);
         t.close.fill(1);
     }
+    lookAtVehicles(now, camera);
     layTracks(now);
     layNear(now);
 }
@@ -1011,15 +1097,26 @@ void tracks(uint64_t now) {
 void print(float ax, float ay, float bx, float by, float half, float z) { g_tracks.close.line(ax, ay, bx, by, half, z); }
 
 void cabins(const std::vector<Cabin>& all) {
-    std::lock_guard<std::mutex> lock(g_cabinLock);
+    std::lock_guard<std::mutex> lock(g_toldLock);
     g_cabins = all;
     if (!g_haveCabins) for (Told& t : g_told) tell(t);
     g_haveCabins = true;
 }
 int cabinsTold() { return g_cabinsTold.load(); }
+void vehicles(const std::vector<Vehicle>& all) { g_tracks.vehicles = all; }
+std::vector<Losing> losing() {
+    std::vector<Losing> out;
+    for (const snow_coats::Coat* c : g_tracks.coats.shown) {
+        const float takes = snow_coats::takes(c->fast()) / snow_coats::kMost, has = c->left * g_onCars;
+        if (takes > 0.f && has > 0.06f) out.push_back({c->entity, c->id, c->box, {c->speed[0], c->speed[1]}, std::fmin((has - 0.06f) / 0.24f, 1.f) * (0.45f + 0.55f * takes)});
+        if (out.size() >= 6) break;
+    }
+    return out;
+}
 
-bool set(bool ground, float falling) {
+bool set(bool ground, float falling, float light) {
     if (!g_base) return false;
+    if (light >= 0.3f && light <= 1.f) g_light = light;
     falling = falling > 0.f ? (falling < 1.f ? falling : 1.f) : 0.f;  // not a number: none
     if (ground && !g_wantGround && !g_ground.on) g_onCars = falling > 0.f ? 0.5f : 0.f;  // it has snowed before
     if (ground != g_wantGround || falling != g_wantFalling) g_next = 0;

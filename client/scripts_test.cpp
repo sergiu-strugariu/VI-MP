@@ -1662,8 +1662,8 @@ int idleCamTest() {
     env.isIdleCamEnabled = [] { return !owner.empty(); };
     env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
     static std::string snow;
-    env.setSnow = [](const std::string& resource, bool ground, float falling) {
-        snow += resource + (ground ? " G" : " -") + std::to_string(static_cast<int>(falling * 100 + 0.5f)) + ";";
+    env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
+        snow += resource + (ground ? " G" : " -") + std::to_string(static_cast<int>(falling * 100 + 0.5f)) + (light > 0 ? "L" : "") + ";";
         return true;
     };
     env.snowState = []() { return 5; };
@@ -1683,7 +1683,8 @@ int idleCamTest() {
         SetIdleCamEnabled(true)
         assert(SetWorldSnow(true, false) == true)
         assert(SetWorldSnow(true, true) == true)
-        assert(SetWorldSnow(true, 0.8) == true)
+        assert(SetWorldSnow(true, 0.8, 0.7) == true)
+        assert(SetVehicleTyreGrip(12345, 0.7) == false and not pcall(SetVehicleTyreGrip, 1, 7.0))
         assert(SetStreetClothes(true, 'hat', { 0x6091BFD3, 0x6E425B34 }) == true)
         local ok, why = SetStreetClothes(false, 'nose', { 1 })
         assert(ok == false and why == 'unknown place')
@@ -1694,7 +1695,7 @@ int idleCamTest() {
     )lua");
     if (owner != "idlecam") ++g_errors;
     scripts::reset();
-    if (snow != "idlecam G0;idlecam G35;idlecam G80;idlecam f1x2;idlecam stopped;") ++g_errors;
+    if (snow != "idlecam G0;idlecam G35;idlecam G80L;idlecam f1x2;idlecam stopped;") ++g_errors;
     if (stopped != "idlecam;") ++g_errors;
     std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
     return g_errors ? 1 : 0;

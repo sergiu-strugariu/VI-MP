@@ -11109,8 +11109,9 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
-        env.setSnow = [](const std::string& resource, bool ground, float falling) {
-            if (!native_snow::set(ground, falling)) return false;
+        env.setTyreGrip = snowcars::setGrip;
+        env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
+            if (!native_snow::set(ground, falling, light)) return false;
             if (resource != g_snowOwner || !(ground || falling > 0)) logf("snow: %s: ground %d, falling %.2f", resource.c_str(), ground, falling);
             g_snowOwner = ground || falling > 0 ? resource : std::string();
             g_snowState = (ground ? 1 : 0) | (falling > 0 ? 2 : 0);

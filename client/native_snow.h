@@ -18,8 +18,9 @@ void early(uintptr_t image, uint32_t build);
 void unhook();
 // `log` takes one line. nullptr when ready, or why snow is not available on this game.
 const char* init(uintptr_t image, uint32_t build, void (*log)(const char*));
-// What there is to be from now on: `falling` from 0 (none) to 1 (a blizzard). False when not available.
-bool set(bool ground, float falling);
+// What there is to be from now on: `falling` from 0 (none) to 1 (a blizzard); `light`: how bright the snow is by day, 0.3
+// to 1 (the game's own, all but white), anything else: as it is. False when not available.
+bool set(bool ground, float falling, float light = 0.f);
 // Game script thread, every frame: works twice a second.
 void step(uint64_t now);
 // Game script thread, every frame after step: where wheels roll the snow is pressed down, and with time it fills up.
@@ -30,11 +31,17 @@ bool tracksOn(float (&camera)[3]);
 void print(float ax, float ay, float bx, float by, float half, float z);
 // The insides of the nearest vehicles that have a roof: no snow is drawn there. Snow lies on all else of a vehicle that
 // looks up. Until this was called for the first time it lies on lacquered paint only.
-struct Cabin { uintptr_t entity; uint32_t id; snow_cabin::Box box; };
+struct Cabin { uintptr_t entity; uint32_t id; snow_cabin::Cabin cabin; };
 constexpr size_t kCabins = 8;
 void cabins(const std::vector<Cabin>& all);
 // 1: the snow pass was told of them, -1: that does not work here, 0: not yet.
 int cabinsTold();
+// The vehicles about, with the box of each: the wind of a drive takes their snow.
+struct Vehicle { uintptr_t entity; uint32_t id; snow_cabin::Box box; };
+void vehicles(const std::vector<Vehicle>& all);
+// Those that lose snow now, the nearest first, and how much of it is to be seen (0 to 1).
+struct Losing { uintptr_t entity; uint32_t id; snow_cabin::Box box; float speed[2]; float strong; };
+std::vector<Losing> losing();
 // Everything as the game had it, at once (a resource stopped, the client is unloaded).
 void off();
 // Whether the game has built the ground's cover (some seconds after it was asked for).

@@ -2867,10 +2867,12 @@ int l_set_idle_cam_enabled(lua_State* L) {
     return 0;
 }
 
-// SetWorldSnow(ground, falling): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
+// SetWorldSnow(ground, falling[, light]): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
+// `light`: how bright the snow is by day, 0.3 to 1.0.
 int l_set_world_snow(lua_State* L) {
     if (!g_env.setSnow || !g_env.setSnow(vmOf(L)->name, lua_toboolean(L, 1) != 0,
-                                       lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f)) return blipResult(L, "unsupported");
+                                       lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f,
+                                       lua_type(L, 3) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 3)) : 0.f)) return blipResult(L, "unsupported");
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2881,6 +2883,16 @@ int l_get_world_snow(lua_State* L) {
     const int state = g_env.snowState ? g_env.snowState() : 0;
     for (int bit : {1, 2, 4, 8, 16}) lua_pushboolean(L, (state & bit) != 0);
     return 5;
+}
+
+// SetVehicleTyreGrip(vehicle, grip): the grip of its tyres as a part of its own, 0.1 to 1.0 (its own again). True, or false
+// when the vehicle or this ViceHook does not let it. Ours to set only on the vehicle we drive: whoever drives moves it.
+int l_set_vehicle_tyre_grip(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    const double grip = luaL_checknumber(L, 2);
+    luaL_argcheck(L, grip >= 0.1 && grip <= 1.0, 2, "0.1 to 1.0");
+    lua_pushboolean(L, g_env.setTyreGrip && v.valid() && g_env.setTyreGrip(v, static_cast<float>(grip)));
+    return 1;
 }
 
 // SetStreetClothes(female, place, items): place 'outer', 'hat' or 'legs', items a list of item hashes ({}: none).
@@ -4104,6 +4116,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
         {"SetWorldSnow", l_set_world_snow},
+        {"SetVehicleTyreGrip", l_set_vehicle_tyre_grip},
         {"GetWorldSnow", l_get_world_snow},
         {"SetStreetClothes", l_set_street_clothes},
         {"GetStreetClothesCount", l_get_street_clothes_count},

@@ -1,22 +1,26 @@
-// Which of the vehicles near the camera have a roof over their seats, and where: native_snow lays no snow in there. An open
-// car has it on its seats. Included by vimp.cpp after clearworld.h.
+// The vehicles near the camera, for the snow on them (native_snow): which have a roof over their seats, and where, so that
+// none is laid in there; which are about, as the wind of a drive takes their snow; the snow that is seen to fly off; and
+// the grip of a vehicle's tyres. Included by vimp.cpp after clearworld.h.
 //
-// A probe from above at 25 places along a vehicle says how high it is there. That is the same for all of its model, so each
-// model is looked at once.
+// Whatever is not clearly open counts as closed. Where its cabin is, probes from above say, once for each model.
+//
+// The cloud of snow is ported from Dynamic Weather & Seasons, src/snow/shed.rs, commit de89393,
+// https://github.com/kGierek/dynamic-weather-seasons, by lagman-kgierek, GPL-3.0-or-later.
 #pragma once
 
 namespace snowcars {
 
-constexpr float kNear = 45.f;    // m from the camera
-constexpr uint64_t kRoofState = 0xB0FD0B996326BA85ull;  // GET_CONVERTIBLE_ROOF_STATE: 0 up (vehsync.h)
+constexpr float kCabinsNear = 45.f, kNear = 80.f;  // m from the camera
+constexpr uint64_t kRoofState = 0xB0FD0B996326BA85ull;    // GET_CONVERTIBLE_ROOF_STATE: 0 up, 2 down (vehsync.h)
+constexpr uint64_t kConvertible = 0x4393C2F18484220Cull;  // IS_VEHICLE_A_CONVERTIBLE (vehicle, FALSE)
+constexpr uint64_t kHaveRoof = 0x1D786AA96BCE2FAFull;     // DOES_VEHICLE_HAVE_ROOF (vehicle)
 constexpr int kTries = 4;
 
-struct Model { bool settled = false, closed = false; int tries = 0; uint64_t next = 0; snow_cabin::Box cabin{}; };
-struct Car { uintptr_t ptr; uint32_t id; float off; };
+struct Model { bool settled = false, seen = false; int tries = 0; uint64_t next = 0; snow_cabin::Cabin cabin{}; };
 std::unordered_map<uintptr_t, Model> g_models;  // by the game's record of the model
-struct Roof { uint32_t id; bool open; uint64_t next; };
+struct Roof { uint32_t id = 0; bool asked = false, down = false, has = true; uint64_t next = 0; };
 std::unordered_map<uintptr_t, Roof> g_roofs;
-int g_measured = 0, g_open = 0, g_guessed = 0;
+int g_seen = 0, g_usual = 0;
 
 bool axes(uintptr_t e, float (&m)[3][3]) {
     for (int i = 0; i < 3; ++i)
@@ -59,70 +63,214 @@ int measure(const float (&at)[3], const float (&m)[3][3], const snow_cabin::Box&
     return hits;
 }
 
+// ---- the snow that flies off
+
+constexpr uint64_t kSpray = 0xC4881C2F, kCore = 0xC27BFEA1;  // the effect, and the asset that is always loaded (joaat)
+constexpr float kThick = 0.6f * 0.15f, kSize = 0.2f;
+// What drives it (joaat of the name), and what that is from the least snow lost to the most.
+struct Driven { uint64_t name; float least, most; };
+constexpr Driven kDriven[] = {{0x0F3805B5, 0.5f, 0.5f}, {0xD27AC355, 0.3f, 0.3f}, {0x96BEECA0, 0.6f, 1.f}, {0x89A858E5, 0.3f, 1.f},
+                              {0xBCA972D6, 0.3f, 1.f},  {0xF997622B, 0.3f, 1.f},  {0xE3FD54C5, 0.2f, 0.8f}, {0x6CE0A51A, 0.2f, 0.8f}};
+struct Cloud { uintptr_t entity; uint32_t id; int spot, handle; uint32_t owner; float strong, told; Vector3 at; };
+std::vector<Cloud> g_clouds;
+// The game stops an effect only for the script it was started in, and ours runs in one of the game's, not always the same.
+// One that is to stop meanwhile is sent far under the ground, and stopped when ours is in its script again.
+struct Away { int handle; uint32_t owner; Vector3 at; uint64_t since; bool removed; };
+std::vector<Away> g_away;
+int g_cloudsFailed = 0, g_cloudsMade = 0;
+uint64_t g_cloudNext = 0;
+
+void cloudAt(int handle, Vector3 at, float turn) { vh::invoke<void>(0x36B017C42C5B56A0ull, handle, at, vec(0, 0, turn)); }
+void letGo(const Cloud& c, uint32_t here, uint64_t now) {
+    if (c.owner == here) return vh::invoke<void>(0xF774ECC4DD68F0C5ull, c.handle, FALSE);
+    const Vector3 at = vec(c.at.x, c.at.y, c.at.z - 300.f);
+    cloudAt(c.handle, at, 0);
+    vh::invoke<void>(0xDCB08FAB77879189ull, c.handle, 0.f);
+    g_away.push_back({c.handle, c.owner, at, now, false});
+}
+
+void clouds(uint64_t now) {
+    static uint64_t then = 0, lookAt = 0;
+    const float passed = then && now - then < 100 ? (now - then) / 1000.f : 0.f;
+    then = now;
+    std::vector<native_snow::Losing> all;
+    if (g_cloudsFailed < 4) all = native_snow::losing();
+    if (all.empty() && g_clouds.empty() && g_away.empty()) return;
+    const uint32_t here = vh::invoke<uint32_t>(0x9410969FAAADA3CBull);
+    if (!here) return;
+    const bool look = now - lookAt >= 500;
+    if (look) lookAt = now;
+    for (size_t i = 0; i < g_away.size();) {
+        Away& a = g_away[i];
+        bool done = a.owner == here;
+        if (done) vh::invoke<void>(0xF774ECC4DD68F0C5ull, a.handle, FALSE);
+        else if (!a.removed && now - a.since > 5000) vh::invoke<void>(0x359DC497784A6FA1ull, a.at, 2.f), a.removed = true;
+        else if (look && !vh::invoke<BOOL>(0x9E1770D5622A500Aull, a.handle)) done = true;
+        if (done) g_away.erase(g_away.begin() + static_cast<ptrdiff_t>(i));
+        else ++i;
+    }
+    if (vh::invoke<BOOL>(0x5729033625EDA6F2ull) || vh::invoke<BOOL>(0x6F9A64F38E2B40A7ull) || vh::invoke<BOOL>(0x20D007B80AB8D37Full)) all.clear();
+    struct Wanted { uintptr_t entity; uint32_t id; int spot; Vector3 at; float turn, scale, strong; };
+    std::vector<Wanted> to;
+    for (size_t n = 0; n < all.size(); ++n) {
+        const auto& l = all[n];
+        float at[3], m[3][3];
+        uint32_t id = 0;
+        const float v = std::hypot(l.speed[0], l.speed[1]);
+        if (!readU32(l.entity + 0x9C, id) || id != l.id || !cellPos(l.entity, at[0], at[1], at[2]) || !axes(l.entity, m) || m[2][2] < 0.4f || !(v > 1.f)) continue;
+        // From the roof, and of the two nearest from the hood as well.
+        const float spots[2][2] = {{0.45f, 0.95f}, {0.8f, 0.65f}};
+        for (int s = 0; s < (n < 2 ? 2 : 1); ++s) {
+            const float x = (l.box.lo[0] + l.box.hi[0]) / 2, y = l.box.lo[1] + (l.box.hi[1] - l.box.lo[1]) * spots[s][0], z = l.box.lo[2] + (l.box.hi[2] - l.box.lo[2]) * spots[s][1];
+            to.push_back({l.entity, l.id, s, vec(at[0] + m[0][0] * x + m[1][0] * y + m[2][0] * z, at[1] + m[0][1] * x + m[1][1] * y + m[2][1] * z, at[2] + m[0][2] * x + m[1][2] * y + m[2][2] * z),
+                          std::atan2(-l.speed[0], l.speed[1]), kSize * std::clamp((l.box.hi[0] - l.box.lo[0]) / 1.9f, 0.5f, 1.4f), l.strong});
+        }
+    }
+    const auto tell = [](Cloud& c) {
+        if (std::fabs(c.strong - c.told) < 0.004f) return;
+        c.told = c.strong;
+        vh::invoke<void>(0xDCB08FAB77879189ull, c.handle, kThick * c.strong);
+        for (const Driven& d : kDriven) vh::invoke<void>(0x4F05327FC98B0C76ull, c.handle, d.name, d.least + (d.most - d.least) * c.strong, FALSE);
+    };
+    std::vector<Cloud> kept;
+    for (Cloud& c : g_clouds) {
+        const Wanted* w = nullptr;
+        for (const Wanted& t : to) if (t.entity == c.entity && t.id == c.id && t.spot == c.spot && t.strong >= 0.06f) w = &t;
+        if (!w || (look && !vh::invoke<BOOL>(0x9E1770D5622A500Aull, c.handle))) {
+            letGo(c, here, now);
+            continue;
+        }
+        cloudAt(c.handle, w->at, w->turn);
+        c.at = w->at;
+        c.strong += std::clamp(w->strong - c.strong, -0.6f * passed, 0.6f * passed);  // little by little, or it flickers
+        tell(c);
+        kept.push_back(c);
+    }
+    g_clouds.swap(kept);
+    if (now < g_cloudNext || g_away.size() >= 24) return;
+    for (const Wanted& w : to) {
+        bool runs = w.strong < 0.12f;
+        for (const Cloud& c : g_clouds) runs |= c.entity == w.entity && c.id == w.id && c.spot == w.spot;
+        if (runs) continue;
+        vh::invoke<void>(0x3DCB22ED5EF24F80ull, kCore);
+        const int handle = vh::invoke<int>(0x98DF1D7AC33CD18Cull, kSpray, w.at, vec(0, 0, w.turn), w.scale, FALSE, FALSE, FALSE, FALSE, 0);
+        if (handle <= 0) {
+            ++g_cloudsFailed;
+            g_cloudNext = now + 1000;
+            if (g_cloudsFailed == 4) logf("snow off vehicles: the effect does not start: none is seen to fly");
+            return;
+        }
+        g_cloudsFailed = 0;
+        if (!g_cloudsMade++) logf("snow off vehicles: the first cloud runs");
+        vh::invoke<void>(0x9E39EF33DC678603ull, handle, 1.f, 1.f, 1.f, FALSE);
+        Cloud c{w.entity, w.id, w.spot, handle, here, 0.f, -1.f, w.at};
+        tell(c);
+        g_clouds.push_back(c);
+        return;  // one a frame
+    }
+}
+
+// ---- grip
+
+// ViceHook's own way to a vehicle's wheels, when it has one: it holds the grip and gives the vehicle its own back.
+using HandlingSet = BOOL (*)(Vehicle, uint32_t, float);
+using HandlingGet = BOOL (*)(Vehicle, uint32_t, float*);
+constexpr uint32_t kGrip = 0x6FAD1258u;  // VH_HANDLING_GRIP
+struct Grip { Vehicle v; float own; };
+std::vector<Grip> g_grips;
+
+bool setGrip(Entity v, float part) {
+    static const HMODULE hook = GetModuleHandleA("vicehook.dll");
+    static const auto set = hook ? reinterpret_cast<HandlingSet>(reinterpret_cast<void*>(GetProcAddress(hook, "vehicleHandlingSet"))) : nullptr;
+    static const auto get = hook ? reinterpret_cast<HandlingGet>(reinterpret_cast<void*>(GetProcAddress(hook, "vehicleHandlingGet"))) : nullptr;
+    if (!set || !get) return false;
+    auto it = std::find_if(g_grips.begin(), g_grips.end(), [&](const Grip& g) { return g.v.a == v.a && g.v.b == v.b; });
+    if (it == g_grips.end()) {
+        if (part >= 1.f) return true;
+        float own = 0;
+        if (!get(v, kGrip, &own) || !(own > 0.05f && own < 10.f)) return false;
+        if (g_grips.size() > 32) g_grips.erase(g_grips.begin());
+        g_grips.push_back({v, own});
+        it = g_grips.end() - 1;
+        logf("tyre grip: %.2f of its own %.2f", part, own);
+    }
+    const bool ok = set(v, kGrip, it->own * part) != FALSE;
+    if (part >= 1.f) g_grips.erase(it);
+    return ok;
+}
+
+// ----
+
 void step(uint64_t now) {
     static uint64_t lookAt = 0, saidAt = 0;
     static int said = -1;
     float camera[3];
-    if (!native_snow::tracksOn(camera) || !native_snow::carsCovered() || now - lookAt < 100) return;
+    const bool on = native_snow::tracksOn(camera) && native_snow::carsCovered();
+    clouds(now);
+    if (!on || now - lookAt < 100) return;
     lookAt = now;
+    struct Car { uintptr_t ptr, record; uint32_t id; float off; snow_cabin::Box box; };
     std::vector<Car> cars;
     for (uintptr_t ptr : poolEntries(2, 8192)) {
+        Car c{ptr, 0, 0, 0, {}};
         float x, y, z;
-        uint32_t id = 0;
-        if (!cellPos(ptr, x, y, z) || !readU32(ptr + 0x9C, id)) continue;
-        const float off = std::hypot(std::hypot(x - camera[0], y - camera[1]), z - camera[2]);
-        if (off < kNear) cars.push_back({ptr, id, off});
+        uint64_t record = 0;
+        if (!cellPos(ptr, x, y, z)) continue;
+        c.off = std::hypot(std::hypot(x - camera[0], y - camera[1]), z - camera[2]);
+        if (!(c.off < kNear) || !readU32(ptr + 0x9C, c.id) || !readU64(ptr + 0x20, record) || !record || !boxOf(record, c.box)) continue;
+        c.record = record;
+        cars.push_back(c);
     }
     std::sort(cars.begin(), cars.end(), [](const Car& a, const Car& b) { return a.off < b.off; });
+    std::vector<native_snow::Vehicle> about;
+    for (const Car& c : cars) if (about.size() < 48) about.push_back({c.ptr, c.id, c.box});
+    native_snow::vehicles(about);
     std::vector<native_snow::Cabin> cabins;
     bool measured = false;
     int asked = 0;
     for (const Car& car : cars) {
-        if (cabins.size() >= native_snow::kCabins) break;
-        uint64_t record = 0;
-        snow_cabin::Box b;
-        if (!readU64(car.ptr + 0x20, record) || !record || !boxOf(record, b)) continue;
-        // The roof of one that can let it down.
+        if (cabins.size() >= native_snow::kCabins || car.off > kCabinsNear) break;
+        const snow_cabin::Box& b = car.box;
+        if (b.hi[0] - b.lo[0] < 1.1f || b.hi[2] - b.lo[2] < 0.9f) continue;  // a bike, a kart
         Roof& roof = g_roofs[car.ptr];
-        if (roof.id != car.id) roof = {car.id, false, 0};
+        if (roof.id != car.id) roof = Roof{car.id};
         if (now >= roof.next && asked < 2) {
             ++asked;
             Entity e;
-            if (clearworld::refOf(car.ptr, e, refbudget::For::Client)) roof.open = vh::invoke<int>(kRoofState, e) != 0;
+            if (clearworld::refOf(car.ptr, e, refbudget::For::Client)) {
+                roof.down = vh::invoke<BOOL>(kConvertible, e, FALSE) && vh::invoke<int>(kRoofState, e) != 0;
+                roof.has = vh::invoke<BOOL>(kHaveRoof, e) != FALSE;
+                roof.asked = true;
+            }
             roof.next = now + 1500 + car.ptr / 64 % 500;
         }
-        if (roof.open) continue;
-        Model& model = g_models[record];
+        Model& model = g_models[car.record];
+        if (roof.down) continue;
         if (!model.settled && !measured && now >= model.next) {
             float at[3], m[3][3], top[snow_cabin::kProbes];
-            if (!cellPos(car.ptr, at[0], at[1], at[2]) || !axes(car.ptr, m) || m[2][2] < 0.7f) continue;  // it lies on its side
-            measured = true;
-            model.next = now + 700;
-            const int hits = measure(at, m, b, top);
-            if (hits >= snow_cabin::kProbes / 2) {
-                model.settled = true;
-                model.closed = snow_cabin::cabinOf(b, top, model.cabin);
-                ++(model.closed ? g_measured : g_open);
-            } else if (++model.tries >= kTries) {
-                // Not to be measured: as most cars are, by its box alone.
-                model.settled = true;
-                const float lng = b.hi[1] - b.lo[1];
-                model.closed = b.hi[0] - b.lo[0] > 1.4f && b.hi[2] - b.lo[2] > 1.1f;
-                model.cabin = {{b.lo[0] + 0.05f, b.lo[1] + lng * 0.18f, b.lo[2] - 0.5f}, {b.hi[0] - 0.05f, b.lo[1] + lng * 0.7f, b.hi[2] - 0.2f}};
-                ++g_guessed;
+            if (cellPos(car.ptr, at[0], at[1], at[2]) && axes(car.ptr, m) && m[2][2] > 0.7f) {
+                measured = true;
+                model.next = now + 700;
+                const bool enough = measure(at, m, b, top) >= snow_cabin::kProbes / 2;
+                model.seen = enough && snow_cabin::cabinOf(b, top, model.cabin);
+                model.settled = model.seen || ++model.tries >= kTries;
+                if (model.settled) {
+                    if (!model.seen) model.cabin = snow_cabin::usual(b);
+                    ++(model.seen ? g_seen : g_usual);
+                }
             }
         }
-        // Until it is known: all of it but its roof, or its seats would be white for a moment.
-        if (!model.settled) cabins.push_back({car.ptr, car.id, {{b.lo[0], b.lo[1], b.lo[2] - 0.5f}, {b.hi[0], b.hi[1], b.hi[2] - 0.2f}}});
-        else if (model.closed) cabins.push_back({car.ptr, car.id, model.cabin});
+        // Open only when neither the probes nor the game know of a roof.
+        if (model.settled && !model.seen && roof.asked && !roof.has) continue;
+        cabins.push_back({car.ptr, car.id, model.settled ? model.cabin : snow_cabin::usual(b)});
     }
     native_snow::cabins(cabins);
     if (g_roofs.size() > 512) g_roofs.clear();
-    const int all = g_measured + g_open + g_guessed + native_snow::cabinsTold() * 1000;
+    const int all = g_seen + g_usual * 100 + native_snow::cabinsTold() * 10000;
     if (all != said && now - saidAt > 15000) {
         saidAt = now;
         said = all;
-        logf("snow on vehicles: %d models with a roof, %d open, %d by their box; the pass %s of them", g_measured, g_open, g_guessed,
+        logf("snow on vehicles: the roofs of %d models seen, %d taken as usual; the pass %s of them", g_seen, g_usual,
              native_snow::cabinsTold() > 0 ? "is told" : native_snow::cabinsTold() < 0 ? "cannot be told" : "was not told yet");
     }
 }
