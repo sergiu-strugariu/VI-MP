@@ -1,8 +1,8 @@
-# Test build of vimp.asi for this branch only: VI:MP 0.3.8 with the wallet functions and DrawPedWeapon. Not for a pull request.
-name: Rod test client
+# Test build of vimp.asi for this branch only: VI:MP 0.3.8 with the wallet functions, DrawPedWeapon and SetWorldSnow. Not for a pull request.
+name: Winter test client
 on:
   push:
-    branches: [test/rod-0.3.8]
+    branches: [test/winter-0.3.8]
   workflow_dispatch:
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'build failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: vimp-rod-0.3.8
+          name: vimp-winter-0.3.8
           path: build/client/Release/vimp.asi
           if-no-files-found: error
       - name: Script function tests
@@ -63,4 +63,6 @@ jobs:
           cmake --build build/client --config Release --parallel --target scripts_test
           if ($LASTEXITCODE) { throw 'scripts_test does not build' }
           & build/client/Release/scripts_test.exe --weapon-remove-test
+          if ($LASTEXITCODE) { throw 'scripts_test failed' }
+          & build/client/Release/scripts_test.exe --idle-cam-test
           if ($LASTEXITCODE) { throw 'scripts_test failed' }

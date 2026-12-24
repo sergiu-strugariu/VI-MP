@@ -68,6 +68,7 @@
 #include "native_blip_names.h"
 #include "native_interactions.h"
 #include "native_wallet.h"
+#include "native_snow.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -1838,6 +1839,8 @@ bool g_everJoined = false;
 netlost::Watch g_lost;
 uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box stays a while)
 std::atomic<bool> g_keepAlive{true};
+std::string g_snowOwner;  // the resource that has the snow on (SetWorldSnow), and what it asked for
+int g_snowState = 0;
 std::string g_refused;
 std::string g_connecting;  // what the server's scripts show while they decide about us (CONNECTING)
 std::map<uint16_t, Remote> g_remotes;
@@ -10796,6 +10799,8 @@ void tickBody() {
     boom::step(me, now);
     g_step = "wsync";
     wsync::step(now);
+    g_step = "snow";
+    native_snow::step(now);
     g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";
@@ -11098,6 +11103,20 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.setSnow = [](const std::string& resource, bool ground, bool falling) {
+            if (!native_snow::set(ground, falling)) return false;
+            if (resource != g_snowOwner || !(ground || falling)) logf("snow: %s: ground %d, falling %d", resource.c_str(), ground, falling);
+            g_snowOwner = ground || falling ? resource : std::string();
+            g_snowState = (ground ? 1 : 0) | (falling ? 2 : 0);
+            return true;
+        };
+        env.snowState = []() { return g_snowState | (native_snow::built() ? 4 : 0); };
+        env.snowResourceStopped = [](const std::string& resource) {
+            if (g_snowOwner.empty() || resource != g_snowOwner) return;
+            g_snowOwner.clear();
+            g_snowState = 0;
+            native_snow::off();
+        };
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
@@ -11404,6 +11423,8 @@ void scriptMain() {
         logf("items: adding inventory items unavailable, check %s", reason);
     else
         logf("items: adding inventory items ready");
+    const char* noSnow = native_snow::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); });
+    logf(noSnow ? "snow: unavailable, check %s" : "snow: ready", noSnow);
     if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
@@ -11485,6 +11506,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
+        if (!reserved) native_snow::off();
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's

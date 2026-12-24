@@ -12,6 +12,25 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Snow
+
+`client/native_snow.cpp` turns on the snow the game has but never uses. All of it comes from
+[Dynamic Weather & Seasons](https://github.com/kGierek/dynamic-weather-seasons) (`src/snow/native.rs`, `drops.rs`, `flakes.rs`, commit de89393,
+GPL-3.0-or-later). It needs the build stamp above. Structures are written only where they hold the numbers known for them.
+
+| RVA | Use and check | Status |
+| --- | --- | --- |
+| 0x092E32C8 | Pointer to the snow renderer: mode +0x220 (2: on), +0x810 (1), cover built +0x218, look buffer +0x2B0, last spot +0x3F0 | source |
+| 0x09165038, 0x09F361D0 | The ground snow's texture and the game's white one | source |
+| 0x091650B0 | The game's own look: 26 floats, all finite. The buffer is written only when it holds these or ours | source |
+| 0x06176240 | Two floats, read-only: where the city's cover tiles begin, (-3584, -4096). Checked at start | source |
+| 0x068BA328 | Two floats: from where the ground is lit as grass | source |
+| 0x09E6FFD8 | Float: how much of the rain falls as snow | source |
+| 0x09E6FEC1 | Byte: the lit pass for what falls | source |
+| 0x09E6F0E8 | Pointer to the shaders' copy of the kinds that fall: count +8 is 26, stride +0xC is 0x110 | source |
+| 0x09E6FC60, 0x09E6FC5C | The table of the kinds and its count (26). Kind 4 is named 0x62F8544C, `hail_drop` | source |
+| 0x05121690, 0x04E8ABE0 | Lock and unlock a buffer for writing (a 64-byte lock: buffer at +0x30, 3 at +0x3C) | source |
+
 ## Vehicle tuning
 
 `client/vehicle_shop.h` reads the vehicle's current shop on the game script thread. The calling
