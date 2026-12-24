@@ -2867,18 +2867,20 @@ int l_set_idle_cam_enabled(lua_State* L) {
     return 0;
 }
 
-// SetWorldSnow(ground, falling): true, or false and "unsupported".
+// SetWorldSnow(ground, falling): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
 int l_set_world_snow(lua_State* L) {
-    if (!g_env.setSnow || !g_env.setSnow(vmOf(L)->name, lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0)) return blipResult(L, "unsupported");
+    if (!g_env.setSnow || !g_env.setSnow(vmOf(L)->name, lua_toboolean(L, 1) != 0,
+                                       lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f)) return blipResult(L, "unsupported");
     lua_pushboolean(L, 1);
     return 1;
 }
 
-// GetWorldSnow(): on the ground, falling, and whether the ground's cover is there yet.
+// GetWorldSnow(): on the ground, falling, whether the ground's cover is there yet, and whether the
+// game draws lit flakes and snow on vehicles.
 int l_get_world_snow(lua_State* L) {
     const int state = g_env.snowState ? g_env.snowState() : 0;
-    for (int bit : {1, 2, 4}) lua_pushboolean(L, (state & bit) != 0);
-    return 3;
+    for (int bit : {1, 2, 4, 8, 16}) lua_pushboolean(L, (state & bit) != 0);
+    return 5;
 }
 
 int l_is_idle_cam_enabled(lua_State* L) {

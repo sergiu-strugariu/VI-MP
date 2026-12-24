@@ -58,6 +58,7 @@ jobs:
           name: vimp-winter-0.3.8
           path: build/client/Release/vimp.asi
           if-no-files-found: error
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Script function tests
         run: |
           cmake --build build/client --config Release --parallel --target scripts_test
@@ -66,3 +67,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'scripts_test failed' }
           & build/client/Release/scripts_test.exe --idle-cam-test
           if ($LASTEXITCODE) { throw 'scripts_test failed' }
+          cl /nologo /std:c++17 /W4 /EHsc /utf-8 /Fe:snow_shader_test.exe client/snow_shader_test.cpp
+          if ($LASTEXITCODE) { throw 'snow_shader_test does not build' }
+          ./snow_shader_test.exe
+          if ($LASTEXITCODE) { throw 'snow_shader_test failed' }

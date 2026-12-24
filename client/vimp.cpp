@@ -11103,14 +11103,14 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
-        env.setSnow = [](const std::string& resource, bool ground, bool falling) {
+        env.setSnow = [](const std::string& resource, bool ground, float falling) {
             if (!native_snow::set(ground, falling)) return false;
-            if (resource != g_snowOwner || !(ground || falling)) logf("snow: %s: ground %d, falling %d", resource.c_str(), ground, falling);
-            g_snowOwner = ground || falling ? resource : std::string();
-            g_snowState = (ground ? 1 : 0) | (falling ? 2 : 0);
+            if (resource != g_snowOwner || !(ground || falling > 0)) logf("snow: %s: ground %d, falling %.2f", resource.c_str(), ground, falling);
+            g_snowOwner = ground || falling > 0 ? resource : std::string();
+            g_snowState = (ground ? 1 : 0) | (falling > 0 ? 2 : 0);
             return true;
         };
-        env.snowState = []() { return g_snowState | (native_snow::built() ? 4 : 0); };
+        env.snowState = []() { return g_snowState | (native_snow::built() ? 4 : 0) | (native_snow::flakesLit() ? 8 : 0) | (native_snow::carsCovered() ? 16 : 0); };
         env.snowResourceStopped = [](const std::string& resource) {
             if (g_snowOwner.empty() || resource != g_snowOwner) return;
             g_snowOwner.clear();
@@ -11484,6 +11484,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = module;
         DisableThreadLibraryCalls(module);
+        native_snow::early(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion());
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_keepAlive = false;
@@ -11506,7 +11507,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
-        if (!reserved) native_snow::off();
+        if (!reserved) native_snow::off(), native_snow::unhook();
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's

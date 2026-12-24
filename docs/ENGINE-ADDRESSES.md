@@ -17,6 +17,8 @@ and `client/pendingguard.h`, which carry their own notes today.)
 `client/native_snow.cpp` turns on the snow the game has but never uses. All of it comes from
 [Dynamic Weather & Seasons](https://github.com/kGierek/dynamic-weather-seasons) (`src/snow/native.rs`, `drops.rs`, `flakes.rs`, commit de89393,
 GPL-3.0-or-later). It needs the build stamp above. Structures are written only where they hold the numbers known for them.
+`client/snow_shader.h` rebuilds five pixel shaders from the game's own. Each is known by its size, the digest in its header and a hash of its
+program; any other is left alone.
 
 | RVA | Use and check | Status |
 | --- | --- | --- |
@@ -29,6 +31,8 @@ GPL-3.0-or-later). It needs the build stamp above. Structures are written only w
 | 0x09E6FEC1 | Byte: the lit pass for what falls | source |
 | 0x09E6F0E8 | Pointer to the shaders' copy of the kinds that fall: count +8 is 26, stride +0xC is 0x110 | source |
 | 0x09E6FC60, 0x09E6FC5C | The table of the kinds and its count (26). Kind 4 is named 0x62F8544C, `hail_drop` | source |
+| 0x08617FD0 | Three floats: the way to the sun. Used only when its length is 1 | source |
+| 0x075DF048, 0x06793C18 | The ID3D12Device the game keeps, and its import of D3D12XboxCreateDevice. Slots 10 and 86 of the device's table (CreateGraphicsPipelineState, CreatePipelineState) are ours while the client is loaded | source |
 | 0x05121690, 0x04E8ABE0 | Lock and unlock a buffer for writing (a 64-byte lock: buffer at +0x30, 3 at +0x3C) | source |
 
 ## Vehicle tuning
