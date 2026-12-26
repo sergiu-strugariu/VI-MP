@@ -2026,7 +2026,7 @@ int plateTest() {
 
 // SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
 int idleCamTest() {
-    static std::string owner, stopped;
+    static std::string owner, stopped, snow;
     scripts::Env env;
     env.log = [](const char* line) {
         std::printf("%s\n", line);
@@ -2035,6 +2035,12 @@ int idleCamTest() {
     env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
     env.isIdleCamEnabled = [] { return !owner.empty(); };
     env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
+        snow += resource + (ground ? " G" : " -") + std::to_string(static_cast<int>(falling * 100 + 0.5f)) + (light > 0 ? "L" : "") + ";";
+        return light < 0.9f;
+    };
+    env.snowState = [] { return 5; };
+    env.snowResourceStopped = [](const std::string& resource) { snow += resource + " stopped;"; };
     scripts::init(env, ".");
     startTestResource("idlecam", R"lua(
         assert(IsIdleCamEnabled() == false)
@@ -2043,10 +2049,16 @@ int idleCamTest() {
         SetIdleCamEnabled(false)
         assert(IsIdleCamEnabled() == false)
         SetIdleCamEnabled(true)
+        assert(SetWorldSnow(true, false) == true and SetWorldSnow(true, true) == true and SetWorldSnow(true, 0.8, 0.7) == true)
+        local ok, why = SetWorldSnow(false, 0, 1.0)
+        assert(ok == false and why == 'unsupported')
+        local ground, falling, built, lit, vehicles = GetWorldSnow()
+        assert(ground == true and falling == false and built == true and lit == false and vehicles == false)
     )lua");
     if (owner != "idlecam") ++g_errors;
     scripts::reset();
     if (stopped != "idlecam;") ++g_errors;
+    if (snow != "idlecam G0;idlecam G35;idlecam G80L;idlecam -0L;idlecam stopped;") ++g_errors;
     std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }

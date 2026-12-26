@@ -2357,6 +2357,40 @@
       "example": "InsertListMenuItemText('Withdraw $100')"
     },
     {
+      "name": "SetWorldSnow",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ground", "type": "boolean", "desc": "Snow on the ground."},
+        {"name": "falling", "type": "boolean|number", "desc": "How hard it snows, 0.0 to 1.0. True is 0.35."},
+        {"name": "light", "type": "number", "optional": true, "desc": "How bright the snow is by day, 0.3 to 1.0. 0.76 by default."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the snow was set."},
+        {"name": "reason", "type": "string|nil", "desc": "'unsupported' on another game build."}
+      ],
+      "summary": "Turns the game's own snow on or off for the local player.",
+      "notes": "Snow falls in place of the rain, so there must be rain (SetRain). The last resource to call it decides, and all of it goes when that resource stops. Not defined in older clients.",
+      "example": "SetWorldSnow(true, 0.4)\nSetRain(0.4)"
+    },
+    {
+      "name": "GetWorldSnow",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "ground", "type": "boolean", "desc": "Snow on the ground was asked for."},
+        {"name": "falling", "type": "boolean", "desc": "Falling snow was asked for."},
+        {"name": "built", "type": "boolean", "desc": "The game has built the ground's cover."},
+        {"name": "litFlakes", "type": "boolean", "desc": "This game draws the flakes with light."},
+        {"name": "vehicles", "type": "boolean", "desc": "This game draws snow on vehicles."}
+      ],
+      "summary": "Says what snow is on, and what of it this game draws.",
+      "example": "local ground, falling, built = GetWorldSnow()"
+    },
+    {
       "name": "SetIdleCamEnabled",
       "category": "Game Helpers",
       "side": "client",
