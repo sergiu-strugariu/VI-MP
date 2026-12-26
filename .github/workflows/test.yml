@@ -13,7 +13,7 @@ on:
       - 'docs/**'
       - '**.md'
   push:
-    branches: [develop]
+    branches: [develop, 'test/snow-2-clothes']
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -330,7 +330,7 @@ jobs:
 
       # To try a pull request's client in the game before it is merged. Not a release, and gone after 3 days.
       - uses: actions/upload-artifact@v4
-        if: steps.scope.outputs.changed == 'true' && github.event_name == 'pull_request'
+        if: steps.scope.outputs.changed == 'true'
         with:
           name: vimp-asi-untested
           path: build/client/Release/vimp.asi
