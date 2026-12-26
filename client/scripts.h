@@ -17,6 +17,7 @@
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "scriptpeds.h"
+#include "streetclothes.h"
 #include "vehicle_tuning.h"
 
 namespace scripts {
@@ -73,6 +74,10 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    // SetStreetClothes / GetStreetClothesCount: garments for the people of the street (streetclothes.h). null, or why not.
+    const char* (*setStreetClothes)(const std::string& resource, bool female, int place, std::vector<uint32_t> items) = nullptr;
+    int (*streetClothesCount)() = nullptr;
+    void (*streetClothesResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*setClutch)(Entity, float) = nullptr;                      // the same
     // SetVehicleTyreGrip: a part of the vehicle's own, which it gets back when that resource stops. null, or why not.

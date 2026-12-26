@@ -3109,6 +3109,32 @@ int l_is_idle_cam_enabled(lua_State* L) {
     return 1;
 }
 
+// SetStreetClothes(female, place, items): place 'outer', 'hat' or 'legs', items a list of item hashes ({}: none).
+int l_set_street_clothes(lua_State* L) {
+    const bool female = lua_toboolean(L, 1) != 0;
+    const int place = streetclothes::placeOf(luaL_checkstring(L, 2));
+    luaL_checktype(L, 3, LUA_TTABLE);
+    const lua_Unsigned count = lua_rawlen(L, 3);
+    if (count > streetclothes::kMostItems) return blipResult(L, "too many items");
+    std::vector<uint32_t> items;
+    for (lua_Unsigned i = 1; i <= count; ++i) {
+        int whole = 0;
+        lua_rawgeti(L, 3, static_cast<lua_Integer>(i));
+        const lua_Integer hash = lua_type(L, -1) == LUA_TNUMBER ? lua_tointegerx(L, -1, &whole) : 0;
+        lua_pop(L, 1);
+        if (!whole || hash <= 0 || hash > UINT32_MAX) return blipResult(L, "invalid item");
+        items.push_back(static_cast<uint32_t>(hash));
+    }
+    return blipResult(L, place < 0 ? "unknown place" : !g_env.setStreetClothes ? "not available"
+                                   : g_env.setStreetClothes(vmOf(L)->name, female, place, std::move(items)));
+}
+
+// GetStreetClothesCount(): how many garments were put on people so far.
+int l_get_street_clothes_count(lua_State* L) {
+    lua_pushinteger(L, g_env.streetClothesCount ? g_env.streetClothesCount() : 0);
+    return 1;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 bool plateText(lua_State* L, int index, std::string& text) {
     if (lua_type(L, index) != LUA_TSTRING) return false;
@@ -4338,6 +4364,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
+        {"SetStreetClothes", l_set_street_clothes},
+        {"GetStreetClothesCount", l_get_street_clothes_count},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -4502,6 +4530,7 @@ void stopResource(const std::string& nameIn) {
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
     if (g_env.tyreGripResourceStopped) g_env.tyreGripResourceStopped(name);
+    if (g_env.streetClothesResourceStopped) g_env.streetClothesResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
