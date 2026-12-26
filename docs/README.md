@@ -45,6 +45,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | [NUI-CEF.md](NUI-CEF.md) | CEF preview, browser profiling and in-game acceptance |
 | [LUA-SDK.md](LUA-SDK.md) | LuaLS autocomplete and side-aware checks for Lua resources |
 | [MAPS.md](MAPS.md) | Custom maps: map files (`map` in `fxmanifest.lua`), `CreateObject`, and streamed game files (`stream/`) |
+| [SNOW.md](SNOW.md) | Snow on the ground, falling and on vehicles, tracks, winter clothes for people, slippery roads |
 | [JAVASCRIPT.md](JAVASCRIPT.md), [CSHARP.md](CSHARP.md) | JavaScript and C# resources: always on in servers; in games C# is on and JavaScript off by default |
 | [FIVEM-COMPAT.md](FIVEM-COMPAT.md), [FIVEM-NATIVES.md](FIVEM-NATIVES.md) | What of FiveM works today, counted from the code |
 

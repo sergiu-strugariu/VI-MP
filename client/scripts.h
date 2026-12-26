@@ -78,6 +78,12 @@ struct Env {
     const char* (*setStreetClothes)(const std::string& resource, bool female, int place, std::vector<uint32_t> items) = nullptr;
     int (*streetClothesCount)() = nullptr;
     void (*streetClothesResourceStopped)(const std::string& resource) = nullptr;
+    // SetWorldSnow / GetWorldSnow: the game's own snow (native_snow.h). The last resource to call it decides, until it
+    // stops. setSnow: false when this game has none we know. snowState: bit 0 ground, 1 falling, 2 the cover is built,
+    // 3 flakes with light, 4 snow on vehicles.
+    bool (*setSnow)(const std::string& resource, bool ground, float falling, float light) = nullptr;
+    int (*snowState)() = nullptr;
+    void (*snowResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*setClutch)(Entity, float) = nullptr;                      // the same
     // SetVehicleTyreGrip: a part of the vehicle's own, which it gets back when that resource stops. null, or why not.

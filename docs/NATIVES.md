@@ -63,8 +63,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetPlayerActionInput` | Changes the key a 3D interaction prompt answers to. |
 | `SetPlayerActionsByNameHidden` | Hides the game's own 3D interaction prompts of one name. |
 | `InsertListMenuItemText` | Adds a literal UTF-8 item to the game's 3D list menu. |
-| `SetStreetClothes` | Gives the people of the street garments to wear, the same ones in every player's game. |
-| `GetStreetClothesCount` | Says how many garments of SetStreetClothes this client has put on. |
+| `SetWorldSnow` | Turns the game's own snow on or off for the local player. |
+| `GetWorldSnow` | Says what snow is on, and what of it this game draws. |
 | `SetIdleCamEnabled` | Turns the game's idle camera on or off for the local player. |
 | `IsIdleCamEnabled` | Says whether the idle camera is allowed. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |

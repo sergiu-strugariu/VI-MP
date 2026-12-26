@@ -3133,6 +3133,21 @@ int l_set_street_clothes(lua_State* L) {
 int l_get_street_clothes_count(lua_State* L) {
     lua_pushinteger(L, g_env.streetClothesCount ? g_env.streetClothesCount() : 0);
     return 1;
+// SetWorldSnow(ground, falling[, light]): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
+// `light`: how bright the snow is by day, 0.3 to 1.0.
+int l_set_world_snow(lua_State* L) {
+    const bool ground = lua_toboolean(L, 1) != 0;
+    const float falling = lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f;
+    const float light = lua_type(L, 3) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 3)) : 0.f;
+    return blipResult(L, g_env.setSnow && g_env.setSnow(vmOf(L)->name, ground, falling, light) ? nullptr : "unsupported");
+}
+
+// GetWorldSnow(): on the ground, falling, whether the ground's cover is there yet, and whether the game draws lit flakes
+// and snow on vehicles.
+int l_get_world_snow(lua_State* L) {
+    const int state = g_env.snowState ? g_env.snowState() : 0;
+    for (int bit : {1, 2, 4, 8, 16}) lua_pushboolean(L, (state & bit) != 0);
+    return 5;
 }
 
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
@@ -4366,6 +4381,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
         {"SetStreetClothes", l_set_street_clothes},
         {"GetStreetClothesCount", l_get_street_clothes_count},
+        {"SetWorldSnow", l_set_world_snow},
+        {"GetWorldSnow", l_get_world_snow},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -4531,6 +4548,7 @@ void stopResource(const std::string& nameIn) {
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
     if (g_env.tyreGripResourceStopped) g_env.tyreGripResourceStopped(name);
     if (g_env.streetClothesResourceStopped) g_env.streetClothesResourceStopped(name);
+    if (g_env.snowResourceStopped) g_env.snowResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);

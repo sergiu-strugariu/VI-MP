@@ -200,7 +200,7 @@ set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp script_watch.cpp nui.cpp launcherpage.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} sysperf.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp script_watch.cpp nui.cpp launcherpage.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} sysperf.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_snow.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_sources(vimp PRIVATE gamehost/host.cpp gamehost/lifecycle.cpp gamehost/natives.cpp gamehost/renderer.cpp
   gamehost/runtime.cpp gamehost/spawn.cpp gamehost/script_cells.cpp gamehost/vehicle.cpp gamehost/entities.cpp gamehost/effects.cpp gamehost/doors.cpp
@@ -500,6 +500,12 @@ target_compile_options(rawkeys_test PRIVATE /W4 /EHsc /utf-8)
 # streetclothes_test: the garments of the people of the street (streetclothes.h), no game.
 add_executable(streetclothes_test streetclothes_test.cpp)
 target_compile_options(streetclothes_test PRIVATE /W4 /EHsc /utf-8)
+# snow_shader_test, snow_tracks_test: the rebuilt snow shaders on containers made there; the tracks, the snow on vehicles
+# and their cabins (docs/SNOW.md), no game.
+add_executable(snow_shader_test snow_shader_test.cpp)
+target_compile_options(snow_shader_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(snow_tracks_test snow_tracks_test.cpp)
+target_compile_options(snow_tracks_test PRIVATE /W4 /EHsc /utf-8)
 
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)

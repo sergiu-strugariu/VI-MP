@@ -357,6 +357,14 @@ function GetVimpPageTextureCopies(slot) end
 ---@return string #Counters of the page texture copies, for debugging.
 function GetVimpPageTextureInfo() end
 
+--- Says what snow is on, and what of it this game draws.
+---@return boolean #Snow on the ground was asked for.
+---@return boolean #Falling snow was asked for.
+---@return boolean #The game has built the ground's cover.
+---@return boolean #This game draws the flakes with light.
+---@return boolean #This game draws snow on vehicles.
+function GetWorldSnow() end
+
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
@@ -1038,6 +1046,15 @@ function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot) en
 ---@return boolean #True when the game took the request.
 ---@return string #Why not; 'loading' means the phone model is still loading: ask again in a moment.
 function SetVimpPhonePose(state) end
+
+--- Turns the game's own snow on or off for the local player.
+--- Snow falls in place of the rain, so there must be rain (SetRain). The last resource to call it decides, and all of it goes when that resource stops. Not defined in older clients.
+---@param ground boolean #Snow on the ground.
+---@param falling boolean|number #How hard it snows, 0.0 to 1.0. True is 0.35.
+---@param light? number #How bright the snow is by day, 0.3 to 1.0. 0.76 by default.
+---@return boolean #True when the snow was set.
+---@return string|nil #'unsupported' on another game build.
+function SetWorldSnow(ground, falling, light) end
 
 --- Closes the server's loading screen page.
 --- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.
