@@ -6023,6 +6023,7 @@ namespace {
 #include "signtext.h"
 #include "dentsample.h"
 #include "drivetrainread.h"
+#include "tyregripread.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
 #include "aimsync.h"
@@ -10720,6 +10721,7 @@ void tickBody() {
     indoorsync::step(me, now);
     towsync::step(me, now);
     fuelsync::step(now);
+    tyregripread::step();
     trainsync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
@@ -11409,6 +11411,8 @@ void scriptMain() {
         env.idleCamResourceStopped = slowmo::resourceStopped;
         env.getDrivetrain = drivetrainread::get;
         env.setClutch = drivetrainread::setClutch;
+        env.setTyreGrip = tyregripread::set;
+        env.tyreGripResourceStopped = tyregripread::resourceStopped;
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
@@ -11826,7 +11830,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) integrity::unwatchDlls();  // Windows calls it for every DLL
         if (!reserved) gameHudRestore();
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
-        if (!reserved) playerbones::shutdown(), drivetrainread::shutdown();
+        if (!reserved) playerbones::shutdown(), drivetrainread::shutdown(), tyregripread::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)

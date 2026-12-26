@@ -4441,6 +4441,39 @@
       "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
     },
     {
+      "name": "SetVehicleTyreGrip",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "grip",
+          "type": "number",
+          "desc": "0.1 to 1.0 of the vehicle's own grip; 1.0 gives it back."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True if the grip is held, or given back."
+        },
+        {
+          "name": "reason",
+          "type": "string|nil",
+          "desc": "Reason if it failed."
+        }
+      ],
+      "summary": "Sets how well a vehicle's tyres hold, as a part of its own grip.",
+      "notes": "Less makes it brake later and slide. Held until set to 1.0, or until the last resource to set it stops. Local: only useful on the vehicle this player drives.",
+      "example": "SetVehicleTyreGrip(vehicle, 0.75)"
+    },
+    {
       "name": "SetVehicleClutch",
       "category": "Game Helpers",
       "side": "client",

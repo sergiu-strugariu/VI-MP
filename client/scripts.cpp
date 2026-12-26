@@ -3022,6 +3022,19 @@ int l_set_vehicle_tuning_part(lua_State* L) {
     return 1;
 }
 
+// SetVehicleTyreGrip(vehicle, grip): true, or false and why not.
+int l_set_vehicle_tyre_grip(lua_State* L) {
+    const Entity v = entityOf(luaL_checkinteger(L, 1));
+    const float grip = static_cast<float>(luaL_checknumber(L, 2));
+    if (const char* reason = g_env.setTyreGrip ? g_env.setTyreGrip(vmOf(L)->name, v, grip) : "not available") {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 int l_get_vehicle_drivetrain(lua_State* L) {
     const Entity v = entityOf(luaL_checkinteger(L, 1));
     drivetrain::Readings r;
@@ -4320,6 +4333,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
         {"SetVehicleClutch", l_set_vehicle_clutch},
+        {"SetVehicleTyreGrip", l_set_vehicle_tyre_grip},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
@@ -4487,6 +4501,7 @@ void stopResource(const std::string& nameIn) {
     flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
+    if (g_env.tyreGripResourceStopped) g_env.tyreGripResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);

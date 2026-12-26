@@ -1837,6 +1837,9 @@ int tuningTest() {
     env.setClutch = [](Entity v, float value) -> const char* {
         return !v.valid() ? "invalid vehicle" : value == 0.25f ? nullptr : "the clutch goes from 0 to 1";
     };
+    env.setTyreGrip = [](const std::string& resource, Entity v, float grip) -> const char* {
+        return resource != "tuning" ? "wrong resource" : !v.valid() ? "invalid vehicle" : grip == 0.5f ? nullptr : "the grip goes from 0.1 to 1";
+    };
     env.getTuning = [](Entity, tuning::Snapshot& out) { return tuning::snapshot(shop, out); };
     env.restoreTuning = [](Entity, const tuning::Equipment& saved) {
         if (saved.installed != tuning::Hashes{0x80000000u, 123}) return "modified snapshot";
@@ -1874,6 +1877,11 @@ int tuningTest() {
             assert(set == false and whyNot == 'the clutch goes from 0 to 1')
             assert(select(2, SetVehicleClutch(0, 0.25)) == 'invalid vehicle')
             assert(not pcall(SetVehicleClutch, car, 'x') and not pcall(SetVehicleClutch, car))
+            assert(SetVehicleTyreGrip(car, 0.5) == true)
+            local held, whyLoose = SetVehicleTyreGrip(car, 2)
+            assert(held == false and whyLoose == 'the grip goes from 0.1 to 1')
+            assert(select(2, SetVehicleTyreGrip(0, 0.5)) == 'invalid vehicle')
+            assert(not pcall(SetVehicleTyreGrip, car, 'x') and not pcall(SetVehicleTyreGrip, car))
             assert(d.wheelRpm == 1500 and d.slipping == false)
             local t = assert(GetVehicleTuning(car))
             assert(t.linkedOnly[1] == 99)
@@ -2026,7 +2034,7 @@ int plateTest() {
 
 // SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
 int idleCamTest() {
-    static std::string owner, stopped;
+    static std::string owner, stopped, gripStopped;
     scripts::Env env;
     env.log = [](const char* line) {
         std::printf("%s\n", line);
@@ -2035,6 +2043,7 @@ int idleCamTest() {
     env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
     env.isIdleCamEnabled = [] { return !owner.empty(); };
     env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    env.tyreGripResourceStopped = [](const std::string& resource) { gripStopped += resource + ";"; };
     scripts::init(env, ".");
     startTestResource("idlecam", R"lua(
         assert(IsIdleCamEnabled() == false)
@@ -2046,7 +2055,7 @@ int idleCamTest() {
     )lua");
     if (owner != "idlecam") ++g_errors;
     scripts::reset();
-    if (stopped != "idlecam;") ++g_errors;
+    if (stopped != "idlecam;" || gripStopped != "idlecam;") ++g_errors;
     std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }

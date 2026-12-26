@@ -966,6 +966,14 @@ function SetVehicleSignText(vehicle, text) end
 ---@return string|nil #Reason if the request failed.
 function SetVehicleTuningPart(vehicle, slot, item) end
 
+--- Sets how well a vehicle's tyres hold, as a part of its own grip.
+--- Less makes it brake later and slide. Held until set to 1.0, or until the last resource to set it stops. Local: only useful on the vehicle this player drives.
+---@param vehicle integer #Local vehicle handle.
+---@param grip number #0.1 to 1.0 of the vehicle's own grip; 1.0 gives it back.
+---@return boolean #True if the grip is held, or given back.
+---@return string|nil #Reason if it failed.
+function SetVehicleTyreGrip(vehicle, grip) end
+
 --- Shows a DUI on the screen of an object, in place of FiveM's runtime textures.
 --- The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).
 ---@param dui integer #What CreateDui returned.

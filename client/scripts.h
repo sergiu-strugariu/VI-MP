@@ -75,6 +75,9 @@ struct Env {
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*setClutch)(Entity, float) = nullptr;                      // the same
+    // SetVehicleTyreGrip: a part of the vehicle's own, which it gets back when that resource stops. null, or why not.
+    const char* (*setTyreGrip)(const std::string& resource, Entity vehicle, float grip) = nullptr;
+    void (*tyreGripResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;

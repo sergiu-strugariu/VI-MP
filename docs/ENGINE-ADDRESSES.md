@@ -130,6 +130,22 @@ after that, at 0x0519C615, and makes the target equal to the value only while 0x
 with the clutch open from second gear up. The gearbox's step and its states were first found with the notes of
 [Leonida Shiftworks](https://github.com/CarbonatedSnot/Leonida-Shiftworks) (MIT), then read in the local 1.0.2.1 image.
 
+## Tyre grip
+
+`client/tyregripread.h` finds a vehicle's wheels for `SetVehicleTyreGrip` and writes one number in each, every frame while a
+resource holds it. The way to the wheel sets comes from
+[Dynamic Weather & Seasons](https://github.com/kGierek/dynamic-weather-seasons) (`src/snow/native.rs`, commit de89393,
+GPL-3.0-or-later); the grip and the first radius are ViceHook's findings (`src/handling.cpp`, `src/wheels.cpp`). Needs the
+build stamp above. Any check that fails means no wheels, and nothing is written.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x0ABBDFE0, 0x0ABBDFE4 | uint32: how many vehicles the component slots are for, and how many slots one has. Read only. | source |
+| 0x0ABBDFF0 | Pointer to the slots (uint16): row (id at the vehicle's +0x9C, low 17 bits) times slots, plus 0x32 for the wheel set. 0xFFFF: none. Read only. | source |
+| 0x0ABBE000 | Pointer to the wheel sets' pool: the first at +0x320, their size at +0x328. A set: its vehicle +8 (low 4 bits masked), count +0x94 (1 to 16), wheels +0x98. Read only. | source |
+| wheel +0xA7C, +0x1290 | Its radius, twice: a wheel counts only when both agree within 5 %. Read only. | source |
+| wheel +0xB08 | Its grip (float, 1 on most). **Written**; the game's own value is kept and put back. | source |
+
 ## References for the game's own entities
 
 `client/clearworld.h` makes the 16-byte reference natives take from an entity pointer of the pools. Only on build 1.0.2.1.
