@@ -493,6 +493,10 @@ target_compile_options(effects_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(rawkeys_test rawkeys_test.cpp)
 target_compile_options(rawkeys_test PRIVATE /W4 /EHsc /utf-8)
 
+# streetclothes_test: the garments of the people of the street (streetclothes.h), no game.
+add_executable(streetclothes_test streetclothes_test.cpp)
+target_compile_options(streetclothes_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)

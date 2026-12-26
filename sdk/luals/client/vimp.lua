@@ -241,6 +241,10 @@ function GetPlayerServerId(playerIndex) end
 ---@return integer #Currently returns -1.
 function GetRenderingCam() end
 
+--- Says how many garments of SetStreetClothes this client has put on.
+---@return integer #Garments put on since the client started.
+function GetStreetClothesCount() end
+
 --- Finds the slot a tuning item fits in, without a vehicle.
 --- Whether a vehicle offers the item is in its GetVehicleTuning.
 ---@param item integer #32-bit item hash.
@@ -927,6 +931,15 @@ function SetPlayerOutfitRefs(snapshot) end
 ---@param text string #Up to 128 characters. An empty string releases this resource's activity.
 ---@param state? string #Optional second line, up to 128 characters. Omit to clear the previous state.
 function SetRichPresence(text, state) end
+
+--- Gives the people of the street garments to wear, the same ones in every player's game.
+--- Players, peds of resources and missions, animals and people in uniform are left alone, and so is whoever wears something of that kind already. One resource at a time.
+---@param female boolean #For women, or else for men.
+---@param place string #'outer', 'hat' or 'legs'.
+---@param items table #List of garment item hashes, at most 64. An empty list for none.
+---@return boolean #True when the list was taken.
+---@return string|nil #Reason if it failed.
+function SetStreetClothes(female, place, items) end
 
 --- Holds a vehicle's clutch open or slipping.
 --- It lapses after 250 ms: call it every frame. One vehicle at a time, build 1.0.2.1; nothing is sent to other players.
