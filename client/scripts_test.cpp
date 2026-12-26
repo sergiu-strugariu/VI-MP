@@ -2026,7 +2026,8 @@ int plateTest() {
 
 // SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
 int idleCamTest() {
-    static std::string owner, stopped;
+    static std::string owner, stopped, dressed;
+    static streetclothes::Wardrobe wardrobe;
     scripts::Env env;
     env.log = [](const char* line) {
         std::printf("%s\n", line);
@@ -2035,6 +2036,11 @@ int idleCamTest() {
     env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
     env.isIdleCamEnabled = [] { return !owner.empty(); };
     env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    env.setStreetClothes = [](const std::string& resource, bool female, int place, std::vector<uint32_t> items) {
+        return wardrobe.set(resource, female, place, std::move(items));
+    };
+    env.streetClothesCount = [] { return 3; };
+    env.streetClothesResourceStopped = [](const std::string& resource) { if (wardrobe.stopped(resource)) dressed += resource + ";"; };
     scripts::init(env, ".");
     startTestResource("idlecam", R"lua(
         assert(IsIdleCamEnabled() == false)
@@ -2043,10 +2049,18 @@ int idleCamTest() {
         SetIdleCamEnabled(false)
         assert(IsIdleCamEnabled() == false)
         SetIdleCamEnabled(true)
+        assert(SetStreetClothes(true, 'hat', { 0x6091BFD3, 0xFFFFFFFF }) == true and GetStreetClothesCount() == 3)
+        local function no(why, ...) local ok, reason = SetStreetClothes(...); assert(ok == false and reason == why, reason) end
+        no('unknown place', false, 'nose', { 1 })
+        for _, bad in ipairs({ 0, -1, 0x100000000, 1.5, '1', false }) do no('invalid item', false, 'hat', { bad }) end
+        local many = {}
+        for i = 1, 65 do many[i] = i end
+        no('too many items', false, 'hat', many)
+        assert(not pcall(SetStreetClothes, false, 'hat') and not pcall(SetStreetClothes, false, nil, {}))
     )lua");
     if (owner != "idlecam") ++g_errors;
     scripts::reset();
-    if (stopped != "idlecam;") ++g_errors;
+    if (stopped != "idlecam;" || dressed != "idlecam;") ++g_errors;
     std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }

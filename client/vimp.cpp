@@ -10142,6 +10142,7 @@ const char* scriptPedAnim(Entity ped, const scriptpeds::Anim& a) {
 #include "fuelsync.h"
 #include "trainsync.h"
 #include "slowmo.h"
+#include "streetclothessync.h"
 #include "actionprobe.h"
 #include "phone.h"
 #include "perf.h"
@@ -10722,6 +10723,7 @@ void tickBody() {
     fuelsync::step(now);
     trainsync::step(me, now);
     slowmo::step(me, now);
+    streetclothessync::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);
     gamescripts::step(me, now);
@@ -11407,6 +11409,9 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.setStreetClothes = streetclothessync::set;
+        env.streetClothesCount = streetclothessync::dressed;
+        env.streetClothesResourceStopped = streetclothessync::resourceStopped;
         env.getDrivetrain = drivetrainread::get;
         env.setClutch = drivetrainread::setClutch;
         env.getTuning = vehicle_shop::get;

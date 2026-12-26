@@ -2357,6 +2357,60 @@
       "example": "InsertListMenuItemText('Withdraw $100')"
     },
     {
+      "name": "SetStreetClothes",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "female",
+          "type": "boolean",
+          "desc": "For women, or else for men."
+        },
+        {
+          "name": "place",
+          "type": "string",
+          "desc": "'outer', 'hat' or 'legs'."
+        },
+        {
+          "name": "items",
+          "type": "table",
+          "desc": "List of garment item hashes, at most 64. An empty list for none."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True when the list was taken."
+        },
+        {
+          "name": "reason",
+          "type": "string|nil",
+          "desc": "Reason if it failed."
+        }
+      ],
+      "summary": "Gives the people of the street garments to wear, the same ones in every player's game.",
+      "notes": "Players, peds of resources and missions, animals and people in uniform are left alone, and so is whoever wears something of that kind already. One resource at a time.",
+      "example": "SetStreetClothes(true, 'hat', { 0x6091BFD3 })"
+    },
+    {
+      "name": "GetStreetClothesCount",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {
+          "name": "count",
+          "type": "integer",
+          "desc": "Garments put on since the client started."
+        }
+      ],
+      "summary": "Says how many garments of SetStreetClothes this client has put on.",
+      "example": "print(GetStreetClothesCount())"
+    },
+    {
       "name": "SetIdleCamEnabled",
       "category": "Game Helpers",
       "side": "client",
