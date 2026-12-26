@@ -25,8 +25,9 @@ int main() {
         CHECK(same);
         for (const Pick& p : a) {
             coats += p.place == OUTER, hats += p.place == HAT;
-            if (p.place == OUTER) CHECK(p.item >= 10 && p.item <= 12), ++kinds[p.item - 10];
-            else CHECK(p.place == HAT && (p.item == 20 || p.item == 21));
+            const bool coat = p.place == OUTER && p.item >= 10 && p.item <= 12;
+            CHECK(coat || (p.place == HAT && (p.item == 20 || p.item == 21)));
+            if (coat) ++kinds[p.item - 10];
         }
     }
     CHECK(coats > 1650 && coats < 1870 && hats > 780 && hats < 1020);
