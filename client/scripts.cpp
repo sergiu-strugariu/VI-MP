@@ -3133,6 +3133,8 @@ int l_set_street_clothes(lua_State* L) {
 int l_get_street_clothes_count(lua_State* L) {
     lua_pushinteger(L, g_env.streetClothesCount ? g_env.streetClothesCount() : 0);
     return 1;
+}
+
 // SetWorldSnow(ground, falling[, light]): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
 // `light`: how bright the snow is by day, 0.3 to 1.0.
 int l_set_world_snow(lua_State* L) {
